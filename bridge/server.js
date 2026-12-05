@@ -55,13 +55,35 @@ function handleRequest(req, res) {
   const url = new URL(req.url, 'http://x');
   let p = decodeURIComponent(url.pathname);
   if (p === '/health') { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('ok'); }
+  if (p === '/kblog') return keyboardTestLog(req, res);
   if (p.endsWith('/')) p += 'index.html';
   const file = path.resolve(webRoot, '.' + p);
   if (!file.startsWith(webRoot + path.sep)) { res.writeHead(403); return res.end(); }
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404); return res.end('not found'); }
-    res.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache' });
+    const headers = { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache' };
+    // ?coop=1 asks the browser to give the page a process of its own. The keyboard test uses it so that a frame
+    // from another site ends up in a separate process.
+    if (url.searchParams.get('coop') === '1') headers['cross-origin-opener-policy'] = 'same-origin';
+    res.writeHead(200, headers);
     res.end(data);
+  });
+}
+// The keyboard test page (web/kbtest2.html) posts its event log here, so nobody has to copy it out of the headset.
+// Only a page this bridge served may post, each post is small, and the file is capped. It lands in kbtest.log (git ignores it).
+function keyboardTestLog(req, res) {
+  const host = req.headers['x-forwarded-host'] || req.headers.host;
+  let same = false;
+  try { same = new URL(req.headers.origin).host === host; } catch {}
+  if (req.method !== 'POST' || !same) { res.writeHead(403); return res.end(); }
+  const parts = []; let size = 0, tooBig = false;
+  req.on('data', (c) => { size += c.length; if (size > 100_000) tooBig = true; else parts.push(c); });
+  req.on('end', () => {
+    if (tooBig) { res.writeHead(413); return res.end(); }
+    const file = path.join(here, 'kbtest.log');
+    try { if (fs.statSync(file).size > 2_000_000) fs.renameSync(file, path.join(here, 'kbtest-old.log')); } catch {}
+    const text = Buffer.concat(parts).toString('utf8').replace(/[^\n\x20-\x7e\u00a0-\uffff]/g, '?');
+    fs.appendFile(file, text, () => { res.writeHead(204); res.end(); });
   });
 }
 const server = http.createServer(handleRequest);
