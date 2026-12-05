@@ -49,14 +49,22 @@ function askForCode(msg) {
   $('code').focus();
 }
 
+function sendChat(t) {
+  if (!ws || ws.readyState !== 1) { room()?.showText('Not connected', 'The bridge is offline, so that message was not sent.'); return; }
+  ws.send(JSON.stringify({ type: 'chat', text: t })); log('You', t);
+}
+
 if (isDemo) {
   bar.hidden = true;
 } else {
+  // The VR keyboard sends through the same path as the page's text box.
+  const hook = () => { if (room()) room().onSend = sendChat; else setTimeout(hook, 200); };
+  hook();
   $('pair').onsubmit = (e) => { e.preventDefault(); const c = $('code').value.trim(); if (c) { wantCode = false; connect(c); $('code').value = ''; } };
   $('chat').onsubmit = (e) => {
     e.preventDefault(); const t = $('msg').value.trim();
-    if (!t || !ws || ws.readyState !== 1) return;
-    ws.send(JSON.stringify({ type: 'chat', text: t })); log('You', t); $('msg').value = '';
+    if (!t) return;
+    sendChat(t); $('msg').value = '';
   };
   connect();
 }
