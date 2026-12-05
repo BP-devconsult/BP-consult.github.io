@@ -9,7 +9,7 @@ Status: draft for Bobby's sign-off. Items marked **(open)** still need a decisio
 - Voice first: talk and hear answers, with typed chat as a backup.
 - Show things in the room: Markdown, artifact HTML, live web pages, images, 3D models, and agent-written 3D scenes.
 - Several agents at once, each with its own look, voice line colour and permission level.
-- Nothing to install on the headset. Open a page in Quest Browser and press Enter VR.
+- No app to build for the room: open a page in Quest Browser and press Enter VR. The only app on the headset is Tailscale.
 - Quest 3 only.
 
 ## Non-goals (for now)
@@ -35,7 +35,7 @@ Quest 3 (Quest Browser)                      Linux laptop
 ```
 
 - **The room** is static files (HTML, JS) in this repo. It holds no secrets and knows nothing until it is paired with a bridge.
-- **The bridge** runs on the laptop. Its config (pairing secret, tunnel name, keys) lives in a git-ignored file on the laptop, never in this repo.
+- **The bridge** runs on the laptop. Its config (pairing secret, Tailscale name, keys) lives in a git-ignored file on the laptop, never in this repo.
 
 ## The space
 
@@ -92,7 +92,7 @@ Agent tools:
 - Each VR agent is a Claude Code session run by the bridge through the Claude Agent SDK, signed in with your Claude plan.
 - Each agent has its own permission level, set by voice or on the settings panel, and changeable any time.
 - Approval requests appear in the room; approve or deny by pinch, button or voice.
-- Switching an agent to "no prompts" needs a deliberate confirmation: a spoken "yes, I'm sure" plus a button hold, because the room is reachable from outside the house.
+- Switching an agent to "no prompts" needs a deliberate confirmation: a spoken "yes, I'm sure" plus a button hold, as a guard against a stray phrase.
 
 ## Sessions and memory
 
@@ -106,11 +106,12 @@ Summoned with a controller button. Holds: space picker and passthrough, orb styl
 
 ## Connecting the headset to the laptop
 
-Quest Browser needs HTTPS and secure WebSockets for VR and the mic. **(open)** Options:
+Decided: **Tailscale on the Quest.** The Tailscale app is sideloaded on the Quest 3 (developer mode), so the headset and laptop share a private tailnet and the bridge is never on the public internet.
 
-- **A. Public tunnel (Cloudflare Tunnel or Tailscale Funnel) plus a pairing code.** Recommended. Nothing to install on the Quest, works away from home. Protected by a one-time pairing code shown on the laptop, short-lived session tokens, and the confirmation rule above.
-- B. Home network only. Safest, but certificate warnings and home only.
-- C. Tailscale app on the Quest. Private, but needs developer mode and sideloading.
+- The bridge is published inside the tailnet with `tailscale serve`, which gives it a real HTTPS certificate on its `*.ts.net` name. That satisfies Quest Browser's HTTPS and `wss` rules with no certificate warnings.
+- Only devices on Bobby's tailnet can reach it. A one-time pairing code still guards the first connection from a new browser, as a second lock.
+- Works anywhere the Quest has internet, not only at home.
+- The `ts.net` name stays in the laptop's git-ignored config, never in this repo.
 
 ## Security
 
@@ -123,7 +124,7 @@ Quest Browser needs HTTPS and secure WebSockets for VR and the mic. **(open)** O
 
 - Room: plain three.js with WebXR, no build step needed (ES modules from a CDN, pinned versions). **(open: confirm)**
 - Bridge: Node, `ws`, Claude Agent SDK, Playwright Chromium for page rendering, speech engine per the decision above.
-- Hosting: the room is served from GitHub Pages for this repo, or by the bridge itself through the tunnel (simpler: one origin, no mixed content). Plan: the bridge serves it; GitHub Pages hosts a demo mode that runs without a bridge.
+- Hosting: the room is served from GitHub Pages for this repo, or by the bridge itself through Tailscale (simpler: one origin, no mixed content). Plan: the bridge serves it; GitHub Pages hosts a demo mode that runs without a bridge.
 
 ## Repo layout
 
@@ -135,7 +136,7 @@ docs/       this design, test checklists
 
 ## Phases
 
-1. **Link check.** Room with Enter VR, the gradient space, passthrough toggle, one text panel; bridge hello-world over the tunnel with pairing. Proves HTTPS, wss, mic and WebXR on the Quest 3.
+1. **Link check.** Room with Enter VR, the gradient space, passthrough toggle, one text panel; bridge hello-world over Tailscale with pairing. Proves HTTPS, wss, mic and WebXR on the Quest 3.
 2. **Voice loop.** Push-to-talk, then always listening with barge-in; one agent's orb; chat panel and typed input.
 3. **Agents.** Agent SDK sessions, streaming replies, several agents with their own orbs, permissions and in-room approvals, resume vs new.
 4. **Showing things.** Markdown, images, HTML panels (with Chromium fallback), glTF models, sandboxed scenes, `set_environment`, placement questions.
