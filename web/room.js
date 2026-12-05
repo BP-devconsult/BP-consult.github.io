@@ -282,26 +282,43 @@ function finishSystemTyping() {
   sysTyping = false;
   const t = sysField.value.trim(); sysField.value = '';
   if (!t) { showText('Keyboard closed', 'Nothing was typed. Click a thumbstick to type again.'); return; }
-  if (window.room.onSend) window.room.onSend(t);
+  if (window.room.onSend) { showText('You', t); window.room.onSend(t); }
   else showText('Not connected', 'There is no bridge connected, so the message "' + t + '" went nowhere.');
 }
-sysField.addEventListener('change', finishSystemTyping); // Enter / Done
-sysField.addEventListener('blur', finishSystemTyping);   // keyboard hidden
+// The Quest does not reliably fire change or blur when its keyboard closes. What it does do is switch the
+// XR session to 'visible-blurred' while the keyboard is up and back to 'visible' when it closes, so that
+// is the signal we use. change, blur and Enter stay as extra triggers; finishSystemTyping only runs once.
+sysField.addEventListener('change', finishSystemTyping);
+sysField.addEventListener('blur', finishSystemTyping);
+sysField.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.keyCode === 13) { e.preventDefault(); finishSystemTyping(); sysField.blur(); } });
+let watchedSession = null;
+function watchKeyboard(session) {
+  if (watchedSession === session) return;
+  watchedSession = session;
+  session.addEventListener('visibilitychange', () => {
+    if (session.visibilityState === 'visible' && sysTyping) {
+      finishSystemTyping();
+      sysField.blur(); // unfocus so the next focus() opens the keyboard again
+    }
+  });
+}
 function openSystemKeyboard() {
   const session = renderer.xr.getSession();
   if (!session || !session.isSystemKeyboardSupported) return false;
+  watchKeyboard(session);
+  if (document.activeElement === sysField) sysField.blur(); // a still-focused field would not reopen it
   sysField.value = ''; sysTyping = true;
   sysField.focus();
   showText('Typing', 'Type on the Quest keyboard, then press Enter or Done to send.');
   // If the Quest refused to focus the field, fall back to the drawn keyboard.
-  setTimeout(() => { if (document.activeElement !== sysField) { sysTyping = false; showDrawnKeyboard(); } }, 400);
+  setTimeout(() => { if (sysTyping && document.activeElement !== sysField) { sysTyping = false; showDrawnKeyboard(); } }, 400);
   return true;
 }
 
 const headPos = new THREE.Vector3(), headDir = new THREE.Vector3();
 function toggleKeyboard() {
   if (keyboard.visible) { keyboard.visible = false; return; }
-  if (sysTyping) { sysField.blur(); return; }
+  if (sysTyping) { finishSystemTyping(); sysField.blur(); return; }
   if (renderer.xr.isPresenting && openSystemKeyboard()) return;
   showDrawnKeyboard();
 }
