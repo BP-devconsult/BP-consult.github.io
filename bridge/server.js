@@ -1,0 +1,110 @@
+// Claude room bridge, phase 1: serves the room page, pairs a headset with a one-time code,
+// and answers over a WebSocket. Runs the same on Windows and Linux (Node 20+).
+// Secrets never go in this repo: local settings live in config.json, which git ignores.
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { WebSocketServer } from 'ws';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const webRoot = path.resolve(here, '..', 'web');
+
+const defaults = { port: 8787, host: '127.0.0.1', tokenHours: 12, allowedOrigins: [] };
+const cfgPath = path.join(here, 'config.json');
+const config = { ...defaults, ...(fs.existsSync(cfgPath) ? JSON.parse(fs.readFileSync(cfgPath, 'utf8')) : {}) };
+
+// ---------- pairing ----------
+let pairCode = null;
+const tokens = new Map(); // token -> expiry ms
+function newPairCode() {
+  pairCode = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+  console.log(`\n  Pairing code: ${pairCode}  (single use; type it in the room page)\n`);
+}
+function issueToken() {
+  const t = crypto.randomBytes(32).toString('base64url');
+  tokens.set(t, Date.now() + config.tokenHours * 3600_000);
+  return t;
+}
+function tokenOk(t) {
+  const exp = typeof t === 'string' && tokens.get(t);
+  if (!exp) return false;
+  if (exp < Date.now()) { tokens.delete(t); return false; }
+  return true;
+}
+const sameCode = (a, b) => typeof a === 'string' && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+// ---------- static files ----------
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css',
+  '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.glb': 'model/gltf-binary', '.svg': 'image/svg+xml' };
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://x');
+  let p = decodeURIComponent(url.pathname);
+  if (p === '/health') { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('ok'); }
+  if (p.endsWith('/')) p += 'index.html';
+  const file = path.resolve(webRoot, '.' + p);
+  if (!file.startsWith(webRoot + path.sep)) { res.writeHead(403); return res.end(); }
+  fs.readFile(file, (err, data) => {
+    if (err) { res.writeHead(404); return res.end('not found'); }
+    res.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache' });
+    res.end(data);
+  });
+});
+
+// ---------- websocket ----------
+function originAllowed(origin, host) {
+  if (!origin) return false;
+  try {
+    const o = new URL(origin);
+    // tailscale serve may pass the local address as Host, so also accept this tailnet's own ts.net names.
+    return o.host === host || (o.protocol === 'https:' && o.hostname.endsWith('.ts.net')) || config.allowedOrigins.includes(origin);
+  } catch { return false; }
+}
+
+const wss = new WebSocketServer({ noServer: true, maxPayload: 1 << 20 });
+server.on('upgrade', (req, socket, head) => {
+  const url = new URL(req.url, 'http://x');
+  const host = req.headers['x-forwarded-host'] || req.headers.host;
+  if (url.pathname !== '/ws' || !originAllowed(req.headers.origin, host)) {
+    socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); return socket.destroy();
+  }
+  wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws));
+});
+
+wss.on('connection', (ws) => {
+  let authed = false;
+  const send = (m) => ws.readyState === 1 && ws.send(JSON.stringify(m));
+  const authTimer = setTimeout(() => { if (!authed) ws.close(4001, 'auth timeout'); }, 30_000);
+
+  ws.on('message', (raw) => {
+    let m; try { m = JSON.parse(raw); } catch { return; }
+    if (!authed) {
+      if (m.type === 'hello' && tokenOk(m.token)) {
+        authed = true;
+      } else if (m.type === 'pair' && pairCode && sameCode(m.code, pairCode)) {
+        authed = true; newPairCode(); // used up: show a fresh code for the next device
+        send({ type: 'paired', token: issueToken() });
+      } else {
+        send({ type: 'auth_failed' }); return ws.close(4003, 'auth failed');
+      }
+      clearTimeout(authTimer);
+      send({ type: 'ready', bridge: 'phase1', platform: process.platform });
+      send({ type: 'show_text', title: 'Connected', body: `The bridge on your ${process.platform === 'win32' ? 'Windows PC' : 'Linux machine'} is connected. Type a message to test it.` });
+      return;
+    }
+    if (m.type === 'chat' && typeof m.text === 'string') {
+      // Phase 1 echo. Phase 3 hands this to a Claude agent.
+      send({ type: 'say', agent: 'bridge', text: `I heard: ${m.text.slice(0, 500)}` });
+    } else if (m.type === 'ping') {
+      send({ type: 'pong', t: m.t });
+    }
+  });
+  ws.on('close', () => clearTimeout(authTimer));
+});
+
+server.listen(config.port, config.host, () => {
+  console.log(`Claude room bridge on http://${config.host}:${config.port}  (serving ${webRoot})`);
+  console.log('Publish it to your tailnet with:  tailscale serve --bg ' + config.port);
+  newPairCode();
+});
