@@ -151,7 +151,7 @@ scene.add(panel);
 const WELCOME = 'Phase 1 test room.\n\n' +
   'Left stick: move. Right stick: turn. Point and hold grip: grab this panel or the orb. ' +
   'A or X: mic test (the orb pulses with your voice). B or Y: next space. ' +
-  'To type: point at the message box below and pull the trigger (or click a thumbstick), then press Enter to send.';
+  'To type: point at the message box below and pull the trigger (or click a thumbstick). The check mark on the keyboard sends.';
 function showText(title, body) { drawPanel(panel, title, body); }
 showText('Claude room', WELCOME);
 
@@ -204,7 +204,16 @@ async function enter(kind) {
     session.addEventListener('end', () => { mode = null; sky.visible = true; renderer.setClearAlpha(1); setStatus('Left the room'); });
     await renderer.xr.setSession(session);
     setStatus(kind === 'ar' ? 'Passthrough' : 'VR');
-  } catch (e) { setStatus(`Could not start ${type}: ${e.message}`); }
+    const ua = navigator.userAgent;
+    keyboardReport('Session started (' + type + '). Browser ' + (ua.match(/OculusBrowser\/[\d.]+/) || ua.match(/Chrome\/[\d.]+/) || ['unknown'])[0] +
+      '. Keyboard frame ' + (kb.ready ? 'ready, clicked ' + kb.clicked + ', ' + procText() : 'not loaded') + '. Page ' + pageState());
+    after(2000, () => { if (renderer.xr.getSession() === session) probeFrame('Two seconds into ' + type); });
+  } catch (e) {
+    setStatus(`Could not start ${type}: ${e.message}`);
+    keyboardReport('Could not start ' + type + ': ' + e.name + '. Keyboard frame ' + (kb.ready ? 'ready, clicked ' + kb.clicked : 'not loaded'));
+    // If the click on the frame's button did not count as a click on this page, offer this page's own buttons.
+    if (kb.ready && e.name === 'SecurityError') showOwnEnterButtons(true);
+  }
 }
 async function checkXR() {
   if (!navigator.xr) { setStatus('WebXR not available here (desktop preview)'); return; }
@@ -213,6 +222,8 @@ async function checkXR() {
     navigator.xr.isSessionSupported('immersive-ar').catch(() => false),
   ]);
   $('enterVR').disabled = !vr; $('enterAR').disabled = !ar;
+  xrSupport.vr = vr; xrSupport.ar = ar;
+  if (kb.ready) toKb({ cmd: 'buttons', vr, ar });
   setStatus(vr || ar ? 'Ready' : 'No headset found (desktop preview)');
 }
 
@@ -235,87 +246,218 @@ function drawBar(text, active) {
 }
 drawBar('', false);
 
-// The Quest's own keyboard: focusing a page text field during a VR session brings it up (Quest Browser 26.1+).
-// Following Meta's sample: a plain text input added after the session starts, focused during a trigger pull
-// (a user action). A thumbstick click also tries to open it.
-let sysField = null, sysTyping = false, lastTyped = '', kbEvents = [], compText = '', beforeBuf = '';
-const noteEvent = (name) => { kbEvents.push(name); if (kbEvents.length > 12) kbEvents.shift(); };
+// ---------- the Quest's own keyboard ----------
+// Focusing a text box during a VR session brings up the Quest keyboard (Quest Browser 26.1+), and the session
+// reports 'visible-blurred' while it is open. The keyboard's check mark only closes it, so closing it with text sends.
+//
+// Where the text box lives matters. Quest Browser 158 throws away what its keyboard types into the VR page itself:
+// only empty key presses arrive. The likely reason, from reading Chromium's source and still being confirmed on the
+// headset: the page's window loses focus in VR, and Chromium drops keyboard text for a page that is not focused.
+// It does not apply that check to a frame that runs in a process of its own. So the box lives in kb.html, loaded
+// from GitHub Pages (another site, so it can get its own process), together with the Enter buttons (a frame may only
+// open the keyboard after a click inside it). Without the frame, for example with no internet or when this page
+// itself is on GitHub Pages, a box in this page is used instead.
+const KB_PAGES = 'https://bp-devconsult.github.io/BP-consult.github.io/web/kb.html';
+const isLocalTest = ['localhost', '127.0.0.1'].includes(location.hostname); // only a local test may point elsewhere
+const kbUrl = new URL((isLocalTest && new URLSearchParams(location.search).get('kb')) || KB_PAGES);
+const kb = { el: null, ready: false, clicked: false, separate: null, gap: null, tries: 0, noOpen: false };
+const xrSupport = { vr: false, ar: false };
+const toKb = (m) => { try { kb.el.contentWindow.postMessage(Object.assign({ k: 'roomkb' }, m), kbUrl.origin); } catch {} };
+const showOwnEnterButtons = (on) => { $('enterVR').hidden = $('enterAR').hidden = !on; };
+function setupKeyboardFrame() {
+  if (location.origin === kbUrl.origin || location.protocol === 'file:') return; // same site: it would share this page's process
+  const f = document.createElement('iframe');
+  f.id = 'kbframe'; f.title = 'Enter VR and Enter passthrough'; f.allow = 'focus-without-user-activation';
+  f.src = kbUrl.href;
+  $('ui').prepend(f);
+  kb.el = f;
+  // The frame brings its own Enter buttons. This page's buttons come back if the frame never loads.
+  showOwnEnterButtons(false);
+  setTimeout(() => { if (!kb.ready) showOwnEnterButtons(true); }, 4000);
+}
+
+// Waits that keep their pace in VR. A browser slows setTimeout down a lot for a page it counts as in the background,
+// and the 2D page can count as that while its VR session runs. So these waits are counted on the render loop.
+const due = [];
+function after(ms, fn) { const item = { at: performance.now() + ms, fn }; due.push(item); return item; }
+function cancel(item) { const i = due.indexOf(item); if (i >= 0) due.splice(i, 1); }
+function runDue() {
+  const now = performance.now();
+  for (const item of due.filter((d) => d.at <= now)) { cancel(item); item.fn(); }
+}
+
+let typing = false, viaFrame = false, typed = '', sawKeyboard = false, kbEvents = [], openTimer = null, closeTimer = null;
+let openAt = 0, quietUntil = 0, probe = null;
+// Counted per keyboard use: empty key presses (code 229: a key press that carries no letter), other key presses,
+// key presses that reached this page although the frame's box was in use, and text updates.
+let counts = { empty: 0, other: 0, page: 0, text: 0 };
+// Whether the browser counts this page as focused and visible, at each step of a keyboard use. This is the evidence
+// for the cause described above, so it goes into the report line while the fix is being proven.
+let pageTrail = [];
+const stateText = (focused, visibility) => (focused ? 'focused' : 'NOT focused') + (visibility === 'visible' ? '' : ' and ' + visibility);
+const pageState = () => stateText(document.hasFocus(), document.visibilityState);
+const procText = () => 'own process ' + (kb.separate === null ? 'unknown' : kb.separate ? 'yes' : 'no') + (kb.gap === null ? '' : ' (gap ' + kb.gap + ' ms)');
+const trail = (step) => { pageTrail.push(step + ': ' + pageState()); if (pageTrail.length > 8) pageTrail.shift(); };
+const noteEvent = (name) => { if (kbEvents.length < 16) kbEvents.push(name); };
 const showTyping = (t) => drawBar(t, true);
+const gotText = (t) => { typed = String(t ?? '').slice(0, 4000); if (typing) showTyping(typed); };
+
+addEventListener('message', (e) => {
+  const m = e.data;
+  if (!kb.el || e.source !== kb.el.contentWindow || e.origin !== kbUrl.origin || !m || m.k !== 'roomkb') return;
+  if (m.ev === 'hello') {
+    kb.ready = true; kb.clicked = !!m.clicked;
+    if (m.w > 100 && m.w < 600) kb.el.style.width = (m.w + 2) + 'px'; // as wide as its two buttons
+    showOwnEnterButtons(false);
+    toKb({ cmd: 'buttons', vr: xrSupport.vr, ar: xrSupport.ar });
+    toKb({ cmd: 'stall' }); // is the frame in a process of its own? Block this page briefly and see if the frame keeps ticking.
+  } else if (m.ev === 'stall-started') {
+    const end = performance.now() + 400; while (performance.now() < end) { /* busy on purpose */ }
+  } else if (m.ev === 'stall') {
+    // Ticking through the block proves a process of its own. Not ticking can also be a busy moment, so look up to three times.
+    kb.gap = Math.round(m.maxGap); kb.tries++;
+    if (m.maxGap < 200) kb.separate = true;
+    else if (kb.tries >= 3) kb.separate = false;
+    else setTimeout(() => { if (!renderer.xr.isPresenting) toKb({ cmd: 'stall' }); }, 700);
+  } else if (m.ev === 'enter') {
+    kb.clicked = true; enter(m.kind === 'ar' ? 'ar' : 'vr');
+  } else if (m.ev === 'pong') {
+    if (probe) { const p = probe; probe = null; p.done('answered in ' + Math.round(performance.now() - p.at) + ' ms, its page ' + stateText(m.pf, m.vis)); }
+  } else if (typing && viaFrame) {
+    if (m.ev === 'opened') {
+      kb.clicked = !!m.clicked;
+      noteEvent('frame box ' + (m.focused ? 'focused' : 'NOT focused') + ' after ' + Math.round(performance.now() - openAt) + ' ms (frame page ' + stateText(m.pf, m.vis) + ')');
+      if (!m.focused) { kb.noOpen = true; focusOwnBox(); } // the frame could not take the keyboard: use this page's box
+    }
+    else if (m.ev === 'text') { counts.text++; gotText(m.value); }
+    else if (m.ev === 'key') { if (m.code === 229) counts.empty++; else counts.other++; }
+    else if (m.ev === 'blur') noteEvent('frame box blurred');
+    else if (m.ev === 'done') { gotText(m.value); finishTyping('Enter'); }
+    else if (m.ev === 'closed' && closeTimer) { // the frame's last word
+      noteEvent('frame page at close ' + stateText(m.pf, m.vis)); gotText(m.value); finishTyping('keyboard closed');
+    }
+  }
+});
+// Key presses that reach this page while the frame's box is in use mean the browser sent the keyboard here instead.
+addEventListener('keydown', () => { if (typing && viaFrame) counts.page++; }, true);
+
+// A look at this page and the frame while a session runs: is the page still focused, and does the frame still answer?
+function probeFrame(label) {
+  const page = pageState();
+  if (!kb.ready) { keyboardReport(label + ': page ' + page + '. Keyboard frame not loaded'); return; }
+  const mine = probe = { at: performance.now(), done: (frame) => keyboardReport(label + ': page ' + page + '. Keyboard frame ' + frame) };
+  toKb({ cmd: 'ping' });
+  after(1500, () => { if (probe === mine) { probe = null; mine.done('did not answer within 1.5 s'); } });
+}
+
+// Fallback box in this page, used when the frame is not available.
+let sysField = null;
 function ensureSysField() {
   if (sysField) return sysField;
   sysField = document.createElement('input');
   sysField.type = 'text';
-  sysField.style.cssText = 'position:fixed;left:8px;top:8px;width:320px;font-size:18px;z-index:5';
+  sysField.style.cssText = 'position:fixed;left:8px;top:60px;width:320px;font-size:18px;z-index:5';
   document.body.appendChild(sysField);
-  sysField.addEventListener('input', () => { noteEvent('input'); if (sysField.value) lastTyped = sysField.value; showTyping(sysField.value); });
-  sysField.addEventListener('compositionupdate', (e) => { noteEvent('comp'); compText = e.data || compText; showTyping(compText); });
-  sysField.addEventListener('compositionend', (e) => { noteEvent('compend'); compText = e.data || compText; });
-  sysField.addEventListener('beforeinput', (e) => {
-    noteEvent('before ' + e.inputType);
-    if (e.inputType === 'deleteContentBackward') beforeBuf = beforeBuf.slice(0, -1);
-    else if (e.data) beforeBuf += e.data;
-  });
-  sysField.addEventListener('change', () => { noteEvent('change'); finishSystemTyping('change'); });
-  sysField.addEventListener('blur', () => { noteEvent('blur'); finishWhenTextArrives('blur'); });
+  sysField.addEventListener('input', () => { counts.text++; gotText(sysField.value); });
+  sysField.addEventListener('compositionupdate', (e) => { counts.text++; if (!sysField.value && e.data) gotText(e.data); });
   sysField.addEventListener('keydown', (e) => {
-    noteEvent('key ' + (e.key === 'Unidentified' ? e.keyCode : e.key));
-    if (e.key === 'Enter' || e.keyCode === 13) { e.preventDefault(); finishSystemTyping('Enter'); sysField.blur(); }
+    if (e.keyCode === 229) counts.empty++; else counts.other++;
+    if (e.key === 'Enter' || e.keyCode === 13) { e.preventDefault(); gotText(sysField.value); finishTyping('Enter'); }
   });
   return sysField;
 }
-// If the text lands in some other element, note where, so the panel shows it.
-for (const ev of ['input', 'beforeinput', 'compositionend', 'textInput']) {
-  document.addEventListener(ev, (e) => { if (sysTyping && e.target !== sysField) noteEvent(ev + ' on ' + (e.target.id || e.target.tagName)); }, true);
-}
-// Some Quest versions may update the value without firing input events, so check it every frame while typing.
+// Some Quest versions may update the box without firing input events, so check it every frame while typing.
 function pollSystemField() {
-  if (sysTyping && sysField.value && sysField.value !== lastTyped) { lastTyped = sysField.value; noteEvent('value'); showTyping(lastTyped); }
+  if (typing && !viaFrame && sysField && sysField.value && sysField.value !== typed) { counts.text++; gotText(sysField.value); }
 }
+function focusOwnBox() {
+  viaFrame = false;
+  ensureSysField(); sysField.value = ''; sysField.blur(); sysField.focus();
+}
+
 // The text may arrive a little after the keyboard closes, so look for it for up to 1.5 s.
 function finishWhenTextArrives(why, tries = 15) {
-  if (!sysTyping) return;
+  if (!typing) return;
   pollSystemField();
-  if (sysField.value || lastTyped || compText || beforeBuf || tries <= 0) { finishSystemTyping(why); sysField.blur(); return; }
-  setTimeout(() => finishWhenTextArrives(why, tries - 1), 100);
+  if (typed || tries <= 0) { finishTyping(why); return; }
+  after(100, () => finishWhenTextArrives(why, tries - 1));
 }
-function finishSystemTyping(why) {
-  if (!sysTyping) return;
-  sysTyping = false;
+function finishTyping(why) {
+  if (!typing) return;
   pollSystemField();
+  typing = false; cancel(openTimer); cancel(closeTimer); closeTimer = null;
+  trail('close');
+  const t = typed.trim(); typed = '';
   drawBar('', false);
-  const t = (sysField.value || lastTyped || compText || beforeBuf).trim();
-  lastTyped = ''; compText = ''; beforeBuf = '';
-  const seen = 'Closed by: ' + why + '. Events: ' + (kbEvents.join(', ') || 'none');
-  kbEvents = [];
-  if (!t) { showText('Keyboard closed', 'Nothing reached the page.\n' + seen + '\nPoint at the message box and pull the trigger to try again.'); return; }
-  if (window.room.onSend) { showText('You', t + '\n\n' + seen); window.room.onSend(t); }
+  // Drop the box's focus, so the next trigger pull is a fresh request and opens the keyboard again.
+  if (viaFrame) toKb({ cmd: 'close' }); else if (sysField) sysField.blur();
+  const how = (viaFrame ? 'frame box' : 'page box') + (kb.ready ? ', ' + procText() : ', no frame');
+  const seen = 'Closed by: ' + why + '. Box: ' + how + '. Key presses: ' + counts.empty + ' empty, ' + counts.other + ' other, ' +
+    counts.page + ' seen by the page itself. Text updates: ' + counts.text + '.';
+  keyboardReport(seen + ' Text length ' + t.length + ', keyboard seen ' + sawKeyboard + '. Events: ' + (kbEvents.join(', ') || 'none') + '. Page was ' + pageTrail.join('; '));
+  const emptyCount = counts.empty;
+  // This page's own box got only empty key presses, so the frame's box is worth another try next time.
+  if (!viaFrame && !t && emptyCount) kb.noOpen = false;
+  if (!t) {
+    if (!sawKeyboard) showText('Quest keyboard', 'The keyboard did not open.\n' + seen);
+    else if (emptyCount) showText('Keyboard closed', 'The keyboard was used, but its text did not reach the room.\n' + seen);
+    else showText('Keyboard closed', 'Nothing was typed. Point at the message box and pull the trigger to type.');
+    return;
+  }
+  if (window.room.onSend) { showText('You', t); window.room.onSend(t); }
   else showText('Not connected', 'There is no bridge connected, so the message "' + t + '" went nowhere.');
+}
+// While the keyboard is being proven on the headset, each use leaves one line in the bridge's kbtest.log
+// (what happened, never the text itself), so nobody has to read it off the panel.
+function keyboardReport(line) {
+  if (location.protocol !== 'https:' || location.hostname.endsWith('github.io')) return;
+  fetch('kblog', { method: 'POST', headers: { 'content-type': 'text/plain' }, body: '[room ' + new Date().toISOString() + '] ' + line + '\n' }).catch(() => {});
 }
 let watchedSession = null;
 function watchSession(session) {
   if (watchedSession === session) return;
   watchedSession = session;
   session.addEventListener('visibilitychange', () => {
+    if (session.visibilityState === 'visible') quietUntil = performance.now() + 600;
+    if (!typing) return;
     noteEvent('view ' + session.visibilityState);
-    if (session.visibilityState === 'visible' && sysTyping) finishWhenTextArrives('keyboard closed');
+    trail(session.visibilityState === 'visible-blurred' ? 'keyboard up' : session.visibilityState);
+    if (session.visibilityState === 'visible-blurred') sawKeyboard = true;
+    if (session.visibilityState === 'visible' && sawKeyboard && !closeTimer) {
+      // The keyboard has closed. The frame is asked for its final text, which arrives behind any text still on its way.
+      if (viaFrame) { toKb({ cmd: 'close' }); closeTimer = after(1500, () => finishTyping('keyboard closed, frame silent')); }
+      else finishWhenTextArrives('keyboard closed');
+    }
   });
+  session.addEventListener('end', () => finishTyping('left the room'));
 }
 function openSystemKeyboard() {
   const session = renderer.xr.getSession();
   if (!session) return false;
   if (!session.isSystemKeyboardSupported) { showText('Quest keyboard', 'This browser does not offer the Quest keyboard in VR (needs Quest Browser 26.1 or later).'); return false; }
   watchSession(session);
-  ensureSysField();
-  lastTyped = ''; compText = ''; beforeBuf = ''; kbEvents = []; sysTyping = true;
-  sysField.focus();
+  typed = ''; kbEvents = []; counts = { empty: 0, other: 0, page: 0, text: 0 }; sawKeyboard = false; pageTrail = []; typing = true;
+  // The frame may only open the keyboard after a click inside it, which the Enter buttons in it provide.
+  viaFrame = kb.ready && kb.clicked && !kb.noOpen;
+  trail('open');
+  openAt = performance.now();
+  if (viaFrame) toKb({ cmd: 'open' }); else focusOwnBox();
   drawBar('', true);
+  // If the keyboard has not shown up after a while, stop waiting. If it was the frame's box that could not
+  // bring it up, the next try uses the box in this page.
+  cancel(openTimer);
+  openTimer = after(3500, () => {
+    if (!typing || sawKeyboard) return;
+    if (viaFrame) kb.noOpen = true;
+    finishTyping('keyboard did not open');
+  });
   return true;
 }
 
 const headPos = new THREE.Vector3(), headDir = new THREE.Vector3();
 // Thumbstick click: open the Quest keyboard, or close it and send.
 function toggleKeyboard() {
-  if (sysTyping) { finishSystemTyping('thumbstick'); sysField.blur(); return; }
+  if (typing) { finishTyping('thumbstick'); return; }
   openSystemKeyboard();
 }
 // The text box inside the room is grabbable too, so you can move it where it suits you.
@@ -351,8 +493,10 @@ const controllers = [0, 1].map((i) => {
   // Trigger pull on the message box opens the Quest keyboard. three.js passes on the session's select
   // event right away, so focus() here happens during the user action.
   c.addEventListener('select', () => {
+    // Just after the keyboard closes, the trigger pull that pressed its check mark can still arrive here: ignore it.
+    if (typing || performance.now() < quietUntil) return;
     aim(c);
-    if (raycaster.intersectObject(bar, false)[0]) { if (!sysTyping) openSystemKeyboard(); }
+    if (raycaster.intersectObject(bar, false)[0]) openSystemKeyboard();
   });
   rig.add(c);
   const grip = renderer.xr.getControllerGrip(i);
@@ -409,7 +553,8 @@ const clock = new THREE.Clock();
 let last = 0;
 renderer.setAnimationLoop(() => {
   const t = clock.getElapsedTime(); const dt = Math.min(0.1, t - last); last = t;
-  if (renderer.xr.isPresenting) { pollControllers(dt); if (sysField) pollSystemField(); }
+  runDue();
+  if (renderer.xr.isPresenting) { pollControllers(dt); pollSystemField(); }
   const lvl = micLevel();
   const s = 1 + lvl * 0.8 + Math.sin(t * 2) * 0.03;
   core.scale.setScalar(s); glow.scale.setScalar(0.45 * s);
@@ -418,10 +563,11 @@ renderer.setAnimationLoop(() => {
   renderer.render(scene, camera);
 });
 
+setupKeyboardFrame();
 checkXR();
 
 // A small API the bridge (and tests) will drive later.
 // link.js sets room.onSend so typed messages from the VR keyboard reach the bridge.
 window.room = { setEnvironment, setFloor, showText, toggleMic, toggleKeyboard, onSend: null,
-  _test: { bar, openSystemKeyboard },
+  _test: { bar, openSystemKeyboard, kb, controllers },
   get space() { return currentSpace; }, get mode() { return mode; } };
