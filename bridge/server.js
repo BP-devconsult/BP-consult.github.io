@@ -62,9 +62,12 @@ function handleRequest(req, res) {
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404); return res.end('not found'); }
     const headers = { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache' };
-    // ?coop=1 asks the browser to give the page a process of its own. The keyboard test uses it so that a frame
-    // from another site ends up in a separate process.
-    if (url.searchParams.get('coop') === '1') headers['cross-origin-opener-policy'] = 'same-origin';
+    // Pages ask the browser for a process of their own. The room wants that for its Quest keyboard frame (see
+    // web/kb.html): on Android browsers this header is what moves a frame from another site into a separate process
+    // (checked on desktop Chrome with Android's settings). The keyboard test compares both ways, so it gets the
+    // header only with ?coop=1.
+    const isTest = path.basename(file).startsWith('kbtest');
+    if (path.extname(file) === '.html' && (!isTest || url.searchParams.get('coop') === '1')) headers['cross-origin-opener-policy'] = 'same-origin';
     res.writeHead(200, headers);
     res.end(data);
   });
