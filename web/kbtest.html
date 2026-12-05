@@ -20,6 +20,8 @@
 <button id="start" data-kind="input">Start (text box)</button>
 <button id="start2" data-kind="textarea">Start (multi-line box)</button>
 <button id="start3" data-kind="editable">Start (editable area)</button>
+<button id="start4" data-kind="go">Start (Go key)</button>
+<button id="start5" data-kind="send">Start (Send key)</button>
 <div id="log"></div>
 <script>
 const logEl = document.getElementById('log');
@@ -33,8 +35,16 @@ let kind = 'input';
 const val = () => kind === 'editable' ? myTextField.textContent : myTextField.value;
 function makeField() {
   if (kind === 'editable') { myTextField = document.createElement('div'); myTextField.contentEditable = 'true'; myTextField.style.cssText = 'border:1px solid #888;min-height:30px;width:320px'; }
+  else if (kind === 'go' || kind === 'send') {
+    // A text box inside a form, asking the keyboard for a Go or Send key instead of Done (like a normal web form).
+    const form = document.createElement('form');
+    form.onsubmit = (e) => { e.preventDefault(); log('form submit: value="' + val() + '"'); };
+    myTextField = document.createElement('input'); myTextField.type = 'text';
+    myTextField.setAttribute('enterkeyhint', kind); myTextField.setAttribute('inputmode', 'text');
+    form.appendChild(myTextField); document.body.appendChild(form);
+  }
   else { myTextField = document.createElement(kind); if (kind === 'input') myTextField.type = 'text'; }
-  document.body.appendChild(myTextField);
+  if (!myTextField.isConnected) document.body.appendChild(myTextField);
   log('Field kind: ' + kind);
   myTextField.oninput = () => { got = !!val(); log('input: value="' + val() + '"'); };
   myTextField.onblur = () => log('blur: value="' + val() + '"');
@@ -44,7 +54,7 @@ function makeField() {
   myTextField.addEventListener('beforeinput', (e) => log('beforeinput: ' + e.inputType + ' ' + e.data));
 }
 
-for (const id of ['start', 'start2', 'start3']) document.getElementById(id).onclick = (e) => { kind = e.target.dataset.kind; begin(); };
+for (const id of ['start', 'start2', 'start3', 'start4', 'start5']) document.getElementById(id).onclick = (e) => { kind = e.target.dataset.kind; begin(); };
 async function begin() {
   try {
     session = await navigator.xr.requestSession('immersive-vr');
