@@ -17,7 +17,9 @@
 <h2>Quest keyboard test</h2>
 <p>1. Press Start. 2. In VR, pull a trigger: the Quest keyboard opens. 3. Type a word and press Enter.
    The view turns green if the text reached the page. 4. Press the Quest button and exit to read the log below.</p>
-<button id="start">Start</button>
+<button id="start" data-kind="input">Start (text box)</button>
+<button id="start2" data-kind="textarea">Start (multi-line box)</button>
+<button id="start3" data-kind="editable">Start (editable area)</button>
 <div id="log"></div>
 <script>
 const logEl = document.getElementById('log');
@@ -26,19 +28,24 @@ log('Browser: ' + navigator.userAgent);
 
 let myTextField = null, got = false, gl = null, session = null, refSpace = null;
 
+// Three kinds of text field, to see whether any of them gets the typed text in VR.
+let kind = 'input';
+const val = () => kind === 'editable' ? myTextField.textContent : myTextField.value;
 function makeField() {
-  myTextField = document.createElement('input');
-  myTextField.type = 'text';
+  if (kind === 'editable') { myTextField = document.createElement('div'); myTextField.contentEditable = 'true'; myTextField.style.cssText = 'border:1px solid #888;min-height:30px;width:320px'; }
+  else { myTextField = document.createElement(kind); if (kind === 'input') myTextField.type = 'text'; }
   document.body.appendChild(myTextField);
-  myTextField.oninput = () => { got = !!myTextField.value; log('input: value="' + myTextField.value + '"'); };
-  myTextField.onblur = () => log('blur: value="' + myTextField.value + '"');
-  myTextField.onchange = () => log('change: value="' + myTextField.value + '"');
-  myTextField.onkeydown = (e) => log('keydown: key=' + e.key + ' code=' + e.keyCode + ' value="' + myTextField.value + '"');
+  log('Field kind: ' + kind);
+  myTextField.oninput = () => { got = !!val(); log('input: value="' + val() + '"'); };
+  myTextField.onblur = () => log('blur: value="' + val() + '"');
+  myTextField.onchange = () => log('change: value="' + val() + '"');
+  myTextField.onkeydown = (e) => log('keydown: key=' + e.key + ' code=' + e.keyCode + ' value="' + val() + '"');
   myTextField.addEventListener('compositionupdate', (e) => log('compositionupdate: ' + e.data));
   myTextField.addEventListener('beforeinput', (e) => log('beforeinput: ' + e.inputType + ' ' + e.data));
 }
 
-document.getElementById('start').onclick = async () => {
+for (const id of ['start', 'start2', 'start3']) document.getElementById(id).onclick = (e) => { kind = e.target.dataset.kind; begin(); };
+async function begin() {
   try {
     session = await navigator.xr.requestSession('immersive-vr');
   } catch (e) { log('Could not start VR: ' + e.message); return; }
@@ -53,15 +60,15 @@ document.getElementById('start').onclick = async () => {
     myTextField.focus();
   });
   session.addEventListener('visibilitychange', () => {
-    log('visibility: ' + session.visibilityState + ' value="' + myTextField.value + '"');
+    log('visibility: ' + session.visibilityState + ' value="' + val() + '"');
   });
-  session.addEventListener('end', () => log('Session ended. Final value="' + myTextField.value + '"'));
+  session.addEventListener('end', () => log('Session ended. Final value="' + val() + '"'));
   session.requestAnimationFrame(frame);
-};
+}
 
 function frame(t, xrFrame) {
   session.requestAnimationFrame(frame);
-  if (myTextField && myTextField.value) got = true;
+  if (myTextField && val()) got = true;
   const layer = session.renderState.baseLayer;
   gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
   if (got) gl.clearColor(0.1, 0.6, 0.2, 1); else gl.clearColor(0.6, 0.1, 0.1, 1);
