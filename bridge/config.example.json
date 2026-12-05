@@ -5,5 +5,8 @@
   "publicHost": "",
   "maxBadCodes": 5,
   "lockSeconds": 60,
-  "allowedOrigins": []
+  "allowedOrigins": [],
+  "lanPort": 0,
+  "lanCert": "lan-cert.pem",
+  "lanKey": "lan-key.pem"
 }
