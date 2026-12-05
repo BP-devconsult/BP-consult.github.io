@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude room</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0d1020; color: #e8e8f0; font: 15px/1.4 system-ui, sans-serif; overflow: hidden; }
+  #ui { position: fixed; top: 12px; left: 12px; right: 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; z-index: 2; }
+  #ui button, #ui select { background: #1e2340; color: #e8e8f0; border: 1px solid #3a4270; border-radius: 8px; padding: 8px 12px; font: inherit; cursor: pointer; }
+  #ui button:disabled { opacity: .5; cursor: default; }
+  #status { margin-left: auto; opacity: .8; }
+  canvas { display: block; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="ui">
+  <button id="enterVR" disabled>Enter VR</button>
+  <button id="enterAR" disabled>Enter passthrough</button>
+  <select id="space" aria-label="Space">
+    <option value="dusk">Dusk gradient</option>
+    <option value="dawn">Dawn gradient</option>
+    <option value="ocean">Ocean gradient</option>
+    <option value="white">White</option>
+    <option value="night">Night</option>
+  </select>
+  <button id="floor">Floor: on</button>
+  <button id="mic">Test mic</button>
+  <span id="status">Loading…</span>
+</div>
+<script type="module" src="./room.js"></script>
+</body>
+</html>
