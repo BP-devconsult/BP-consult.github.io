@@ -151,7 +151,7 @@ scene.add(panel);
 const WELCOME = 'Phase 1 test room.\n\n' +
   'Left stick: move. Right stick: turn. Point and hold grip: grab this panel or the orb. ' +
   'A or X: mic test (the orb pulses with your voice). B or Y: next space. ' +
-  'Click the right thumbstick: room keyboard (point and pull the trigger to type). Left thumbstick: Quest keyboard (test).';
+  'Click the right thumbstick: room keyboard (point and pull the trigger to type). Left thumbstick, then a trigger pull: Quest keyboard (test).';
 function showText(title, body) { drawPanel(panel, title, body); }
 showText('Claude room', WELCOME);
 
@@ -270,37 +270,43 @@ function pressKey(uv) {
   drawKeyboard(key); setTimeout(() => drawKeyboard(), 120);
 }
 // The Quest's own keyboard: focusing a page text field during a VR session brings it up (Quest Browser 26.1+).
-// Our drawn keyboard stays as the fallback.
-const sysField = document.createElement('input');
-sysField.type = 'text'; sysField.autocomplete = 'off'; sysField.setAttribute('aria-label', 'VR message');
-// A normal-sized field: the Quest seems to skip text entry into tiny, near-invisible fields. In VR the page is
-// not shown, so it is placed behind the room's canvas.
-sysField.style.cssText = 'position:fixed;left:8px;top:8px;width:320px;height:40px;font-size:18px;z-index:-1';
-document.body.appendChild(sysField);
-let sysTyping = false, lastTyped = '', kbEvents = [], compText = '', beforeBuf = '';
-// Which events the Quest really fires is shown on the panel, so a failed send tells us why.
+// Following Meta's sample: a plain text input added after the session starts, focused from the session's
+// 'select' event (a trigger pull counts as a user action; a polled thumbstick click does not).
+// So the left thumbstick arms it, and the next trigger pull opens it. The room keyboard stays as the fallback.
+let sysField = null, sysArmed = false, sysTyping = false, lastTyped = '', kbEvents = [], compText = '', beforeBuf = '';
 const noteEvent = (name) => { kbEvents.push(name); if (kbEvents.length > 12) kbEvents.shift(); };
 const showTyping = (t) => showText('Typing', t + '|');
-sysField.addEventListener('input', () => { noteEvent('input'); if (sysField.value) lastTyped = sysField.value; showTyping(sysField.value); });
-// The Quest keyboard sends keys as 'Unidentified', like a phone keyboard, so the text may only arrive
-// through composition or beforeinput events. Keep what they carry as a fallback.
-sysField.addEventListener('compositionupdate', (e) => { noteEvent('comp'); compText = e.data || compText; showTyping(compText); });
-sysField.addEventListener('compositionend', (e) => { noteEvent('compend'); compText = e.data || compText; });
-sysField.addEventListener('beforeinput', (e) => {
-  noteEvent('before ' + e.inputType);
-  if (e.inputType === 'deleteContentBackward') beforeBuf = beforeBuf.slice(0, -1);
-  else if (e.data) beforeBuf += e.data;
-  showTyping(beforeBuf);
-});
+function ensureSysField() {
+  if (sysField) return sysField;
+  sysField = document.createElement('input');
+  sysField.type = 'text';
+  sysField.style.cssText = 'position:fixed;left:8px;top:8px;width:320px;font-size:18px;z-index:5';
+  document.body.appendChild(sysField);
+  sysField.addEventListener('input', () => { noteEvent('input'); if (sysField.value) lastTyped = sysField.value; showTyping(sysField.value); });
+  sysField.addEventListener('compositionupdate', (e) => { noteEvent('comp'); compText = e.data || compText; showTyping(compText); });
+  sysField.addEventListener('compositionend', (e) => { noteEvent('compend'); compText = e.data || compText; });
+  sysField.addEventListener('beforeinput', (e) => {
+    noteEvent('before ' + e.inputType);
+    if (e.inputType === 'deleteContentBackward') beforeBuf = beforeBuf.slice(0, -1);
+    else if (e.data) beforeBuf += e.data;
+  });
+  sysField.addEventListener('change', () => { noteEvent('change'); finishSystemTyping('change'); });
+  sysField.addEventListener('blur', () => { noteEvent('blur'); finishWhenTextArrives('blur'); });
+  sysField.addEventListener('keydown', (e) => {
+    noteEvent('key ' + (e.key === 'Unidentified' ? e.keyCode : e.key));
+    if (e.key === 'Enter' || e.keyCode === 13) { e.preventDefault(); finishSystemTyping('Enter'); sysField.blur(); }
+  });
+  return sysField;
+}
 // If the text lands in some other element, note where, so the panel shows it.
 for (const ev of ['input', 'beforeinput', 'compositionend', 'textInput']) {
   document.addEventListener(ev, (e) => { if (sysTyping && e.target !== sysField) noteEvent(ev + ' on ' + (e.target.id || e.target.tagName)); }, true);
 }
-// Some Quest versions update the value without firing input events, so check it every frame while typing.
+// Some Quest versions may update the value without firing input events, so check it every frame while typing.
 function pollSystemField() {
   if (sysTyping && sysField.value && sysField.value !== lastTyped) { lastTyped = sysField.value; noteEvent('value'); showTyping(lastTyped); }
 }
-// The Quest may hand over the text a little after the keyboard closes, so look for it for up to 1.5 s.
+// The text may arrive a little after the keyboard closes, so look for it for up to 1.5 s.
 function finishWhenTextArrives(why, tries = 15) {
   if (!sysTyping) return;
   pollSystemField();
@@ -309,48 +315,40 @@ function finishWhenTextArrives(why, tries = 15) {
 }
 function finishSystemTyping(why) {
   if (!sysTyping) return;
-  sysTyping = false; sysField.style.zIndex = '-1';
+  sysTyping = false;
   pollSystemField();
-  // Use the field, or the last thing we saw typed if the Quest cleared the field on close.
   const t = (sysField.value || lastTyped || compText || beforeBuf).trim();
-  sysField.value = ''; lastTyped = ''; compText = ''; beforeBuf = '';
+  lastTyped = ''; compText = ''; beforeBuf = '';
   const seen = 'Closed by: ' + why + '. Events: ' + (kbEvents.join(', ') || 'none');
   kbEvents = [];
-  if (!t) { showText('Keyboard closed', 'Nothing reached the page.\n' + seen + '\nClick the left thumbstick to try again, or the right one for the room keyboard.'); return; }
+  if (!t) { showText('Keyboard closed', 'Nothing reached the page.\n' + seen + '\nLeft thumbstick then trigger to try again, or the right thumbstick for the room keyboard.'); return; }
   if (window.room.onSend) { showText('You', t + '\n\n' + seen); window.room.onSend(t); }
   else showText('Not connected', 'There is no bridge connected, so the message "' + t + '" went nowhere.');
 }
-// The Quest does not reliably fire change or blur when its keyboard closes. It does switch the XR session
-// to 'visible-blurred' while the keyboard is up and back to 'visible' when it closes. The typed text can
-// land a moment after that, so we wait briefly before reading it. finishSystemTyping only runs once.
-sysField.addEventListener('change', () => { noteEvent('change'); finishSystemTyping('change'); });
-sysField.addEventListener('blur', () => { noteEvent('blur'); finishWhenTextArrives('blur'); });
-sysField.addEventListener('keydown', (e) => {
-  noteEvent('key ' + (e.key === 'Unidentified' ? e.keyCode : e.key));
-  if (e.key === 'Enter' || e.keyCode === 13) { e.preventDefault(); finishSystemTyping('Enter'); sysField.blur(); }
-});
 let watchedSession = null;
-function watchKeyboard(session) {
+function watchSession(session) {
   if (watchedSession === session) return;
   watchedSession = session;
   session.addEventListener('visibilitychange', () => {
     noteEvent('view ' + session.visibilityState);
-    if (session.visibilityState === 'visible' && sysTyping) {
-      finishWhenTextArrives('keyboard closed');
-    }
+    if (session.visibilityState === 'visible' && sysTyping) finishWhenTextArrives('keyboard closed');
+  });
+  // Called inside the trigger's select event, so focus() counts as a user action.
+  session.addEventListener('select', () => {
+    if (!sysArmed) return;
+    sysArmed = false;
+    ensureSysField();
+    lastTyped = ''; compText = ''; beforeBuf = ''; kbEvents = []; sysTyping = true;
+    sysField.focus();
+    showText('Typing', 'Type on the Quest keyboard, then press Enter or Done to send.');
   });
 }
-function openSystemKeyboard() {
+function armSystemKeyboard() {
   const session = renderer.xr.getSession();
   if (!session || !session.isSystemKeyboardSupported) return false;
-  watchKeyboard(session);
-  if (document.activeElement === sysField) sysField.blur(); // a still-focused field would not reopen it
-  sysField.value = ''; lastTyped = ''; compText = ''; beforeBuf = ''; kbEvents = []; sysTyping = true;
-  sysField.style.zIndex = '5'; // on top of the page while typing (the page itself is hidden in VR)
-  sysField.focus();
-  showText('Typing', 'Type on the Quest keyboard, then press Enter or Done to send.');
-  // If the Quest refused to focus the field, fall back to the drawn keyboard.
-  setTimeout(() => { if (sysTyping && document.activeElement !== sysField) { sysTyping = false; showDrawnKeyboard(); } }, 400);
+  watchSession(session);
+  sysArmed = true;
+  showText('Quest keyboard', 'Pull a trigger to open the Quest keyboard.');
   return true;
 }
 
@@ -359,7 +357,8 @@ const headPos = new THREE.Vector3(), headDir = new THREE.Vector3();
 function toggleKeyboard(useSystem = false) {
   if (keyboard.visible) { keyboard.visible = false; return; }
   if (sysTyping) { finishSystemTyping('thumbstick'); sysField.blur(); return; }
-  if (useSystem && renderer.xr.isPresenting && openSystemKeyboard()) return;
+  if (sysArmed) { sysArmed = false; showText('Quest keyboard', 'Cancelled.'); return; }
+  if (useSystem && renderer.xr.isPresenting && armSystemKeyboard()) return;
   showDrawnKeyboard();
 }
 function showDrawnKeyboard() {
@@ -460,7 +459,7 @@ const clock = new THREE.Clock();
 let last = 0;
 renderer.setAnimationLoop(() => {
   const t = clock.getElapsedTime(); const dt = Math.min(0.1, t - last); last = t;
-  if (renderer.xr.isPresenting) { pollControllers(dt); pollSystemField(); }
+  if (renderer.xr.isPresenting) { pollControllers(dt); if (sysField) pollSystemField(); }
   const lvl = micLevel();
   const s = 1 + lvl * 0.8 + Math.sin(t * 2) * 0.03;
   core.scale.setScalar(s); glow.scale.setScalar(0.45 * s);
