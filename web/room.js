@@ -218,7 +218,7 @@ async function checkXR() {
 
 // ---------- in-VR keyboard ----------
 const KB_ROWS = ['1234567890', 'qwertyuiop', "asdfghjkl'", 'zxcvbnm,.?'];
-const keyboard = makePanel(0.9, 0.42, 1024);
+const keyboard = makePanel(0.9, 0.52, 1024); // tall enough for all five rows
 keyboard.visible = false;
 scene.add(keyboard);
 let typed = '';
@@ -269,19 +269,54 @@ function pressKey(uv) {
   else typed += key.k;
   drawKeyboard(key); setTimeout(() => drawKeyboard(), 120);
 }
+// The Quest's own keyboard: focusing a page text field during a VR session brings it up (Quest Browser 26.1+).
+// Our drawn keyboard stays as the fallback.
+const sysField = document.createElement('input');
+sysField.type = 'text'; sysField.autocomplete = 'off'; sysField.setAttribute('aria-label', 'VR message');
+sysField.style.cssText = 'position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0.01;border:0;padding:0';
+document.body.appendChild(sysField);
+let sysTyping = false;
+sysField.addEventListener('input', () => showText('Typing', sysField.value + '|'));
+function finishSystemTyping() {
+  if (!sysTyping) return;
+  sysTyping = false;
+  const t = sysField.value.trim(); sysField.value = '';
+  if (!t) { showText('Keyboard closed', 'Nothing was typed. Click a thumbstick to type again.'); return; }
+  if (window.room.onSend) window.room.onSend(t);
+  else showText('Not connected', 'There is no bridge connected, so the message "' + t + '" went nowhere.');
+}
+sysField.addEventListener('change', finishSystemTyping); // Enter / Done
+sysField.addEventListener('blur', finishSystemTyping);   // keyboard hidden
+function openSystemKeyboard() {
+  const session = renderer.xr.getSession();
+  if (!session || !session.isSystemKeyboardSupported) return false;
+  sysField.value = ''; sysTyping = true;
+  sysField.focus();
+  showText('Typing', 'Type on the Quest keyboard, then press Enter or Done to send.');
+  // If the Quest refused to focus the field, fall back to the drawn keyboard.
+  setTimeout(() => { if (document.activeElement !== sysField) { sysTyping = false; showDrawnKeyboard(); } }, 400);
+  return true;
+}
+
 const headPos = new THREE.Vector3(), headDir = new THREE.Vector3();
 function toggleKeyboard() {
   if (keyboard.visible) { keyboard.visible = false; return; }
+  if (sysTyping) { sysField.blur(); return; }
+  if (renderer.xr.isPresenting && openSystemKeyboard()) return;
+  showDrawnKeyboard();
+}
+function showDrawnKeyboard() {
   const head = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
   head.getWorldPosition(headPos); head.getWorldDirection(headDir); headDir.y = 0; headDir.normalize();
   keyboard.position.copy(headPos).addScaledVector(headDir, 0.65); keyboard.position.y -= 0.35;
   keyboard.lookAt(headPos.x, keyboard.position.y + 0.25, headPos.z);
   keyboard.visible = true;
 }
+// The text box inside the room is grabbable too, so you can move it where it suits you.
 
 // ---------- controllers: rays, grab, trigger, buttons, sticks ----------
 // Raycast against meshes only (a Sprite would need the camera), then map hits back to what you grab.
-const grabTargets = [panel, core];
+const grabTargets = [panel, core, keyboard];
 const owner = (obj) => (obj === core ? orb : obj);
 const raycaster = new THREE.Raycaster();
 const tmpMat = new THREE.Matrix4();
@@ -301,7 +336,7 @@ const controllers = [0, 1].map((i) => {
   c.addEventListener('disconnected', () => { c.userData.gamepad = null; });
   c.addEventListener('squeezestart', () => {
     aim(c);
-    const hit = raycaster.intersectObjects(grabTargets, false)[0];
+    const hit = raycaster.intersectObjects(grabTargets.filter((o) => o.visible), false)[0];
     if (!hit) return;
     const obj = owner(hit.object);
     c.attach(obj); c.userData.held = obj;
