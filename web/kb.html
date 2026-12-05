@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude room: Enter buttons and keyboard box</title>
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; color: #e8e8f0; font: 15px/1.4 system-ui, sans-serif; overflow: hidden; }
+  body { display: flex; gap: 8px; align-items: center; }
+  button { background: #1e2340; color: #e8e8f0; border: 1px solid #3a4270; border-radius: 8px; padding: 8px 12px; font: inherit; cursor: pointer; white-space: nowrap; }
+  button:disabled { opacity: .5; cursor: default; }
+  /* The box the Quest keyboard types into. It must be a real text box inside this frame, but nobody needs to see it. */
+  #t { position: absolute; left: 0; bottom: 0; width: 60px; height: 16px; opacity: 0; border: 0; padding: 0; font-size: 16px; pointer-events: none; }
+</style>
+</head>
+<body>
+<!-- Embedded as a frame by the room page (web/index.html), which is served from another site: the bridge on your own
+     computer. Quest Browser 158 throws away what its keyboard types into a VR page. The likely reason (still being
+     confirmed on the headset): Chromium drops keyboard text for a page whose window is not focused. It does not apply
+     that check to a frame that runs in a process of its own, so the room's Quest keyboard text box lives here.
+     The Enter buttons live here too, because a frame may only open the keyboard after you have clicked inside it.
+     This page talks only to the page that embeds it: it reports clicks on the two buttons and what is typed into the box. -->
+<button id="vr" disabled>Enter VR</button>
+<button id="ar" disabled>Enter passthrough</button>
+<input id="t" type="text" autocomplete="off" spellcheck="false" tabindex="-1" aria-label="Quest keyboard text">
+<script>
+'use strict';
+const box = document.getElementById('t'), vr = document.getElementById('vr'), ar = document.getElementById('ar');
+const up = (m) => { if (parent !== window) parent.postMessage(Object.assign({ k: 'roomkb' }, m), '*'); };
+const clicked = () => !!(navigator.userActivation && navigator.userActivation.hasBeenActive);
+// What the browser says about this frame's own page, for the room's report line.
+const state = () => ({ pf: document.hasFocus(), vis: document.visibilityState });
+
+vr.onclick = () => up({ ev: 'enter', kind: 'vr' });
+ar.onclick = () => up({ ev: 'enter', kind: 'ar' });
+
+let last = '';
+const report = (why) => { last = box.value; up({ ev: 'text', value: box.value, why }); };
+for (const type of ['input', 'change', 'compositionend']) box.addEventListener(type, () => report(type));
+box.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' || e.keyCode === 13) { e.preventDefault(); up({ ev: 'done', value: box.value }); }
+  else up({ ev: 'key', code: e.keyCode === 229 ? 229 : 0 }); // 229 is an empty key press; which key it was is never reported
+});
+box.addEventListener('blur', () => up({ ev: 'blur', value: box.value }));
+// Some Quest versions may change the box without firing input events, so also look at it directly.
+setInterval(() => { if (box.value !== last) report('poll'); }, 100);
+
+addEventListener('message', (e) => {
+  const m = e.data;
+  if (e.source !== parent || !m || m.k !== 'roomkb') return;
+  if (m.cmd === 'buttons') { vr.disabled = !m.vr; ar.disabled = !m.ar; }
+  else if (m.cmd === 'open') {
+    // A new keyboard session starts empty. Dropping focus first makes sure focus() counts as a fresh request.
+    box.value = ''; last = ''; box.blur(); box.focus();
+    up(Object.assign({ ev: 'opened', focused: document.activeElement === box, clicked: clicked() }, state()));
+  }
+  else if (m.cmd === 'close') {
+    // Answer with what the box holds now. This answer travels behind any text reports still on their way,
+    // so once the room has it, it knows it has the whole text.
+    box.blur(); last = box.value; up(Object.assign({ ev: 'closed', value: box.value }, state()));
+  }
+  else if (m.cmd === 'ping') up(Object.assign({ ev: 'pong' }, state()));
+  else if (m.cmd === 'stall') {
+    // The room blocks itself for a moment. If this frame keeps ticking meanwhile, it runs in another process.
+    let prev = performance.now(), maxGap = 0;
+    const end = prev + 1500;
+    const id = setInterval(() => {
+      const now = performance.now(); maxGap = Math.max(maxGap, now - prev); prev = now;
+      if (now >= end) { clearInterval(id); up({ ev: 'stall', maxGap }); }
+    }, 5);
+    up({ ev: 'stall-started' });
+  }
+});
+up({ ev: 'hello', clicked: clicked(), w: Math.ceil(ar.getBoundingClientRect().right) });
+</script>
+</body>
+</html>
