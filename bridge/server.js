@@ -2,6 +2,7 @@
 // and answers over a WebSocket. Runs the same on Windows and Linux (Node 20+).
 // Secrets never go in this repo: local settings live in config.json, which git ignores.
 import http from 'node:http';
+import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -11,7 +12,8 @@ import { WebSocketServer } from 'ws';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const webRoot = path.resolve(here, '..', 'web');
 
-const defaults = { port: 8787, host: '127.0.0.1', tokenHours: 12, publicHost: '', allowedOrigins: [], maxBadCodes: 5, lockSeconds: 60 };
+const defaults = { port: 8787, host: '127.0.0.1', tokenHours: 12, publicHost: '', allowedOrigins: [], maxBadCodes: 5, lockSeconds: 60,
+  lanPort: 0, lanCert: '', lanKey: '' }; // lanPort > 0: also serve https on the home network (see README)
 const cfgPath = path.join(here, 'config.json');
 const config = { ...defaults, ...(fs.existsSync(cfgPath) ? JSON.parse(fs.readFileSync(cfgPath, 'utf8')) : {}) };
 
@@ -49,7 +51,7 @@ const sameCode = (a, b) => { a = norm(a); return a.length === b.length && crypto
 // ---------- static files ----------
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css',
   '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.glb': 'model/gltf-binary', '.svg': 'image/svg+xml' };
-const server = http.createServer((req, res) => {
+function handleRequest(req, res) {
   const url = new URL(req.url, 'http://x');
   let p = decodeURIComponent(url.pathname);
   if (p === '/health') { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('ok'); }
@@ -61,7 +63,8 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache' });
     res.end(data);
   });
-});
+}
+const server = http.createServer(handleRequest);
 
 // ---------- websocket ----------
 function originAllowed(origin, host) {
@@ -83,6 +86,20 @@ server.on('upgrade', (req, socket, head) => {
   }
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws));
 });
+
+// Home network: https straight from this computer with a self-signed certificate. No proxy in between,
+// so the page must come from exactly the address the headset used.
+if (config.lanPort > 0) {
+  const lan = https.createServer({ cert: fs.readFileSync(path.resolve(here, config.lanCert)), key: fs.readFileSync(path.resolve(here, config.lanKey)) }, handleRequest);
+  lan.on('upgrade', (req, socket, head) => {
+    const url = new URL(req.url, 'https://x');
+    if (url.pathname !== '/ws' || req.headers.origin !== `https://${req.headers.host}`) {
+      socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); return socket.destroy();
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws));
+  });
+  lan.listen(config.lanPort, '0.0.0.0', () => console.log(`Home network: https://<this computer's Wi-Fi address>:${config.lanPort}/`));
+}
 
 wss.on('connection', (ws) => {
   let authed = false;
