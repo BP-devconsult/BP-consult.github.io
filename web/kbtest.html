@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quest keyboard test</title>
+<style>
+  body { font: 18px system-ui, sans-serif; background: #111; color: #eee; margin: 16px; }
+  button { font-size: 20px; padding: 10px 18px; }
+  #log { white-space: pre-wrap; margin-top: 12px; font-family: monospace; font-size: 16px; }
+</style>
+</head>
+<body>
+<!-- Bare test of the Quest system keyboard in WebXR, written as closely as possible to Meta's documentation
+     (developers.meta.com/horizon/documentation/web/webxr-keyboard). No three.js, nothing else on the page.
+     In VR the view is red until typed text reaches the page, then green. Exit VR to read the event log here. -->
+<h2>Quest keyboard test</h2>
+<p>1. Press Start. 2. In VR, pull a trigger: the Quest keyboard opens. 3. Type a word and press Enter.
+   The view turns green if the text reached the page. 4. Press the Quest button and exit to read the log below.</p>
+<button id="start">Start</button>
+<div id="log"></div>
+<script>
+const logEl = document.getElementById('log');
+const log = (t) => { logEl.textContent += t + '\n'; };
+log('Browser: ' + navigator.userAgent);
+
+let myTextField = null, got = false, gl = null, session = null, refSpace = null;
+
+function makeField() {
+  myTextField = document.createElement('input');
+  myTextField.type = 'text';
+  document.body.appendChild(myTextField);
+  myTextField.oninput = () => { got = !!myTextField.value; log('input: value="' + myTextField.value + '"'); };
+  myTextField.onblur = () => log('blur: value="' + myTextField.value + '"');
+  myTextField.onchange = () => log('change: value="' + myTextField.value + '"');
+  myTextField.onkeydown = (e) => log('keydown: key=' + e.key + ' code=' + e.keyCode + ' value="' + myTextField.value + '"');
+  myTextField.addEventListener('compositionupdate', (e) => log('compositionupdate: ' + e.data));
+  myTextField.addEventListener('beforeinput', (e) => log('beforeinput: ' + e.inputType + ' ' + e.data));
+}
+
+document.getElementById('start').onclick = async () => {
+  try {
+    session = await navigator.xr.requestSession('immersive-vr');
+  } catch (e) { log('Could not start VR: ' + e.message); return; }
+  log('Session started. isSystemKeyboardSupported=' + session.isSystemKeyboardSupported);
+  const canvas = document.createElement('canvas');
+  gl = canvas.getContext('webgl', { xrCompatible: true });
+  session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl) });
+  refSpace = await session.requestReferenceSpace('local');
+  makeField(); // added after the session starts, as in Meta's sample
+  session.addEventListener('select', () => {
+    log('select: focusing the field');
+    myTextField.focus();
+  });
+  session.addEventListener('visibilitychange', () => {
+    log('visibility: ' + session.visibilityState + ' value="' + myTextField.value + '"');
+  });
+  session.addEventListener('end', () => log('Session ended. Final value="' + myTextField.value + '"'));
+  session.requestAnimationFrame(frame);
+};
+
+function frame(t, xrFrame) {
+  session.requestAnimationFrame(frame);
+  if (myTextField && myTextField.value) got = true;
+  const layer = session.renderState.baseLayer;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
+  if (got) gl.clearColor(0.1, 0.6, 0.2, 1); else gl.clearColor(0.6, 0.1, 0.1, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+}
+</script>
+</body>
+</html>
