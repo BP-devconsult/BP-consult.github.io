@@ -151,7 +151,7 @@ scene.add(panel);
 const WELCOME = 'Phase 1 test room.\n\n' +
   'Left stick: move. Right stick: turn. Point and hold grip: grab this panel or the orb. ' +
   'A or X: mic test (the orb pulses with your voice). B or Y: next space. ' +
-  'Click a thumbstick: keyboard (point and pull the trigger to type).';
+  'Click the right thumbstick: room keyboard (point and pull the trigger to type). Left thumbstick: Quest keyboard (test).';
 function showText(title, body) { drawPanel(panel, title, body); }
 showText('Claude room', WELCOME);
 
@@ -292,15 +292,31 @@ sysField.addEventListener('beforeinput', (e) => {
   else if (e.data) beforeBuf += e.data;
   showTyping(beforeBuf);
 });
+// If the text lands in some other element, note where, so the panel shows it.
+for (const ev of ['input', 'beforeinput', 'compositionend', 'textInput']) {
+  document.addEventListener(ev, (e) => { if (sysTyping && e.target !== sysField) noteEvent(ev + ' on ' + (e.target.id || e.target.tagName)); }, true);
+}
+// Some Quest versions update the value without firing input events, so check it every frame while typing.
+function pollSystemField() {
+  if (sysTyping && sysField.value && sysField.value !== lastTyped) { lastTyped = sysField.value; noteEvent('value'); showTyping(lastTyped); }
+}
+// The Quest may hand over the text a little after the keyboard closes, so look for it for up to 1.5 s.
+function finishWhenTextArrives(why, tries = 15) {
+  if (!sysTyping) return;
+  pollSystemField();
+  if (sysField.value || lastTyped || compText || beforeBuf || tries <= 0) { finishSystemTyping(why); sysField.blur(); return; }
+  setTimeout(() => finishWhenTextArrives(why, tries - 1), 100);
+}
 function finishSystemTyping(why) {
   if (!sysTyping) return;
-  sysTyping = false;
+  sysTyping = false; sysField.style.zIndex = '-1';
+  pollSystemField();
   // Use the field, or the last thing we saw typed if the Quest cleared the field on close.
   const t = (sysField.value || lastTyped || compText || beforeBuf).trim();
   sysField.value = ''; lastTyped = ''; compText = ''; beforeBuf = '';
   const seen = 'Closed by: ' + why + '. Events: ' + (kbEvents.join(', ') || 'none');
   kbEvents = [];
-  if (!t) { showText('Keyboard closed', 'Nothing reached the page.\n' + seen + '\nClick a thumbstick to type again.'); return; }
+  if (!t) { showText('Keyboard closed', 'Nothing reached the page.\n' + seen + '\nClick the left thumbstick to try again, or the right one for the room keyboard.'); return; }
   if (window.room.onSend) { showText('You', t + '\n\n' + seen); window.room.onSend(t); }
   else showText('Not connected', 'There is no bridge connected, so the message "' + t + '" went nowhere.');
 }
@@ -308,7 +324,7 @@ function finishSystemTyping(why) {
 // to 'visible-blurred' while the keyboard is up and back to 'visible' when it closes. The typed text can
 // land a moment after that, so we wait briefly before reading it. finishSystemTyping only runs once.
 sysField.addEventListener('change', () => { noteEvent('change'); finishSystemTyping('change'); });
-sysField.addEventListener('blur', () => { noteEvent('blur'); setTimeout(() => finishSystemTyping('blur'), 300); });
+sysField.addEventListener('blur', () => { noteEvent('blur'); finishWhenTextArrives('blur'); });
 sysField.addEventListener('keydown', (e) => {
   noteEvent('key ' + (e.key === 'Unidentified' ? e.keyCode : e.key));
   if (e.key === 'Enter' || e.keyCode === 13) { e.preventDefault(); finishSystemTyping('Enter'); sysField.blur(); }
@@ -320,7 +336,7 @@ function watchKeyboard(session) {
   session.addEventListener('visibilitychange', () => {
     noteEvent('view ' + session.visibilityState);
     if (session.visibilityState === 'visible' && sysTyping) {
-      setTimeout(() => { finishSystemTyping('keyboard closed'); sysField.blur(); }, 300);
+      finishWhenTextArrives('keyboard closed');
     }
   });
 }
@@ -330,6 +346,7 @@ function openSystemKeyboard() {
   watchKeyboard(session);
   if (document.activeElement === sysField) sysField.blur(); // a still-focused field would not reopen it
   sysField.value = ''; lastTyped = ''; compText = ''; beforeBuf = ''; kbEvents = []; sysTyping = true;
+  sysField.style.zIndex = '5'; // on top of the page while typing (the page itself is hidden in VR)
   sysField.focus();
   showText('Typing', 'Type on the Quest keyboard, then press Enter or Done to send.');
   // If the Quest refused to focus the field, fall back to the drawn keyboard.
@@ -338,10 +355,11 @@ function openSystemKeyboard() {
 }
 
 const headPos = new THREE.Vector3(), headDir = new THREE.Vector3();
-function toggleKeyboard() {
+// Right thumbstick: the room's own keyboard, which always works. Left thumbstick: the Quest keyboard (still being tested).
+function toggleKeyboard(useSystem = false) {
   if (keyboard.visible) { keyboard.visible = false; return; }
   if (sysTyping) { finishSystemTyping('thumbstick'); sysField.blur(); return; }
-  if (renderer.xr.isPresenting && openSystemKeyboard()) return;
+  if (useSystem && renderer.xr.isPresenting && openSystemKeyboard()) return;
   showDrawnKeyboard();
 }
 function showDrawnKeyboard() {
@@ -404,7 +422,7 @@ function pollControllers(dt) {
     const edge = (i) => pressed[i] && !c.userData.prevButtons[i];
     if (edge(4)) toggleMic();                                  // A / X
     if (edge(5)) setEnvironment(spaceNames[(spaceNames.indexOf(currentSpace) + 1) % spaceNames.length]); // B / Y
-    if (edge(3)) toggleKeyboard();                             // thumbstick click
+    if (edge(3)) toggleKeyboard(c.userData.hand === 'left');   // thumbstick click: left = Quest keyboard, right = room keyboard
     c.userData.prevButtons = pressed;
 
     const sx = gp.axes[2] || 0, sy = gp.axes[3] || 0;
@@ -442,7 +460,7 @@ const clock = new THREE.Clock();
 let last = 0;
 renderer.setAnimationLoop(() => {
   const t = clock.getElapsedTime(); const dt = Math.min(0.1, t - last); last = t;
-  if (renderer.xr.isPresenting) pollControllers(dt);
+  if (renderer.xr.isPresenting) { pollControllers(dt); pollSystemField(); }
   const lvl = micLevel();
   const s = 1 + lvl * 0.8 + Math.sin(t * 2) * 0.03;
   core.scale.setScalar(s); glow.scale.setScalar(0.45 * s);
