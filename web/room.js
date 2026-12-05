@@ -273,17 +273,31 @@ function pressKey(uv) {
 // Our drawn keyboard stays as the fallback.
 const sysField = document.createElement('input');
 sysField.type = 'text'; sysField.autocomplete = 'off'; sysField.setAttribute('aria-label', 'VR message');
-sysField.style.cssText = 'position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0.01;border:0;padding:0';
+// A normal-sized field: the Quest seems to skip text entry into tiny, near-invisible fields. In VR the page is
+// not shown, so it is placed behind the room's canvas.
+sysField.style.cssText = 'position:fixed;left:8px;top:8px;width:320px;height:40px;font-size:18px;z-index:-1';
 document.body.appendChild(sysField);
-let sysTyping = false, lastTyped = '', kbEvents = [];
+let sysTyping = false, lastTyped = '', kbEvents = [], compText = '', beforeBuf = '';
 // Which events the Quest really fires is shown on the panel, so a failed send tells us why.
 const noteEvent = (name) => { kbEvents.push(name); if (kbEvents.length > 12) kbEvents.shift(); };
-sysField.addEventListener('input', () => { noteEvent('input'); if (sysField.value) lastTyped = sysField.value; showText('Typing', sysField.value + '|'); });
+const showTyping = (t) => showText('Typing', t + '|');
+sysField.addEventListener('input', () => { noteEvent('input'); if (sysField.value) lastTyped = sysField.value; showTyping(sysField.value); });
+// The Quest keyboard sends keys as 'Unidentified', like a phone keyboard, so the text may only arrive
+// through composition or beforeinput events. Keep what they carry as a fallback.
+sysField.addEventListener('compositionupdate', (e) => { noteEvent('comp'); compText = e.data || compText; showTyping(compText); });
+sysField.addEventListener('compositionend', (e) => { noteEvent('compend'); compText = e.data || compText; });
+sysField.addEventListener('beforeinput', (e) => {
+  noteEvent('before ' + e.inputType);
+  if (e.inputType === 'deleteContentBackward') beforeBuf = beforeBuf.slice(0, -1);
+  else if (e.data) beforeBuf += e.data;
+  showTyping(beforeBuf);
+});
 function finishSystemTyping(why) {
   if (!sysTyping) return;
   sysTyping = false;
   // Use the field, or the last thing we saw typed if the Quest cleared the field on close.
-  const t = (sysField.value || lastTyped).trim(); sysField.value = ''; lastTyped = '';
+  const t = (sysField.value || lastTyped || compText || beforeBuf).trim();
+  sysField.value = ''; lastTyped = ''; compText = ''; beforeBuf = '';
   const seen = 'Closed by: ' + why + '. Events: ' + (kbEvents.join(', ') || 'none');
   kbEvents = [];
   if (!t) { showText('Keyboard closed', 'Nothing reached the page.\n' + seen + '\nClick a thumbstick to type again.'); return; }
@@ -296,7 +310,7 @@ function finishSystemTyping(why) {
 sysField.addEventListener('change', () => { noteEvent('change'); finishSystemTyping('change'); });
 sysField.addEventListener('blur', () => { noteEvent('blur'); setTimeout(() => finishSystemTyping('blur'), 300); });
 sysField.addEventListener('keydown', (e) => {
-  noteEvent('key ' + (e.key || e.keyCode));
+  noteEvent('key ' + (e.key === 'Unidentified' ? e.keyCode : e.key));
   if (e.key === 'Enter' || e.keyCode === 13) { e.preventDefault(); finishSystemTyping('Enter'); sysField.blur(); }
 });
 let watchedSession = null;
@@ -315,7 +329,7 @@ function openSystemKeyboard() {
   if (!session || !session.isSystemKeyboardSupported) return false;
   watchKeyboard(session);
   if (document.activeElement === sysField) sysField.blur(); // a still-focused field would not reopen it
-  sysField.value = ''; lastTyped = ''; kbEvents = []; sysTyping = true;
+  sysField.value = ''; lastTyped = ''; compText = ''; beforeBuf = ''; kbEvents = []; sysTyping = true;
   sysField.focus();
   showText('Typing', 'Type on the Quest keyboard, then press Enter or Done to send.');
   // If the Quest refused to focus the field, fall back to the drawn keyboard.
