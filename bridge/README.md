@@ -22,6 +22,18 @@ The Quest remembers the pairing for 12 hours. Restarting the bridge forgets all 
 
 `tailscale funnel --bg 8787` instead of `serve` makes the address reachable from the whole internet. Only the pairing code protects it: five wrong codes lock pairing for a minute and replace the code. Turn it off after testing with `tailscale funnel reset`.
 
+## Home Wi-Fi link (no Tailscale on the Quest)
+
+Private to your home network. The Quest shows a "not secure" warning once because the certificate is self-made.
+
+1. In the `bridge` folder, make a certificate (Linux has `openssl`; on Windows use Git's copy, `& "C:\Program Files\Git\usr\bin\openssl.exe"`):
+   `openssl req -x509 -newkey rsa:2048 -nodes -days 825 -subj "/CN=claude-room" -keyout lan-key.pem -out lan-cert.pem`
+2. In `config.json` set `"lanPort": 8788` (keep `lanCert` and `lanKey` as in the example) and restart the bridge.
+3. Allow port 8788 on private networks only. Windows (admin PowerShell): `New-NetFirewallRule -DisplayName "Claude room" -Direction Inbound -Protocol TCP -LocalPort 8788 -Profile Private -Action Allow`. Linux with ufw: `sudo ufw allow from 192.168.0.0/16 to any port 8788 proto tcp`.
+4. Find the computer's Wi-Fi address (`ipconfig` or `ip addr`), open `https://<address>:8788/` on the Quest, accept the warning, and pair.
+
+The `.pem` files are never committed.
+
 ## Settings
 
 Copy `config.example.json` to `config.json` to change the port or pairing length. `config.json` is never committed.
