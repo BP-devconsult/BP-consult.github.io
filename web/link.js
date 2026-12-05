@@ -46,11 +46,14 @@ function askForCode(msg) {
   wantCode = true;
   $('pair').hidden = false; $('chat').hidden = true;
   status(msg || 'Type the pairing code shown by the bridge');
-  $('code').focus();
+  if (!room()?.mode) $('code').focus(); // not during a VR session: it would pull the Quest keyboard away from the room
 }
 
 function sendChat(t) {
-  if (!ws || ws.readyState !== 1) { room()?.showText('Not connected', 'The bridge is offline, so that message was not sent.'); return; }
+  if (!ws || ws.readyState !== 1) {
+    room()?.showText('Not connected', 'You typed: ' + t + '\n\nThe bridge is not connected, so it was not sent. To connect, pair on the page outside VR.');
+    return;
+  }
   ws.send(JSON.stringify({ type: 'chat', text: t })); log('You', t);
 }
 
