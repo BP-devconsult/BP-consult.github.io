@@ -1,6 +1,6 @@
 # VR Claude room: design
 
-A personal WebXR room for Meta Quest 3. You talk to your Claude Code agents running on a headless Linux laptop, they answer out loud, and they put things around you: pages, artifacts, images and 3D models. Typing works as a backup.
+A personal WebXR room for Meta Quest 3. You talk to your Claude Code agents running on a bridge computer (Bobby's Windows PC or the headless Linux laptop), they answer out loud, and they put things around you: pages, artifacts, images and 3D models. Typing works as a backup.
 
 Status: draft for Bobby's sign-off. Items marked **(open)** still need a decision.
 
@@ -9,21 +9,21 @@ Status: draft for Bobby's sign-off. Items marked **(open)** still need a decisio
 - Voice first: talk and hear answers, with typed chat as a backup.
 - Show things in the room: Markdown, artifact HTML, live web pages, images, 3D models, and agent-written 3D scenes.
 - Several agents at once, each with its own look, voice line colour and permission level.
-- No app to build for the room: open a page in Quest Browser and press Enter VR. The only app on the headset is Tailscale.
+- No native app to build: the room is a web page you open in Quest Browser (later installable as a Quest app, see "Meta platform features"). Tailscale is the only other app on the headset.
 - Quest 3 only.
+- Use Meta's own Quest Browser features wherever WebXR exposes them (system keyboard, hands, passthrough, scene understanding, anchors, layers): see "Meta platform features".
 
 ## Non-goals (for now)
 
 - Quest 2 support.
 - Multiplayer.
 - Avatars (planned later; the presence system leaves room for them).
-- Hand tracking beyond pinch.
 - Any link to other existing agent setups on the laptop.
 
 ## How it fits together
 
 ```
-Quest 3 (Quest Browser)                      Linux laptop
+Quest 3 (Quest Browser)                      Bridge computer (Windows PC or Linux laptop)
 +----------------------------+   wss/https   +-----------------------------+
 | Static three.js WebXR room | <-----------> | Bridge (Node)               |
 |  - spaces / passthrough    |               |  - pairing + sessions       |
@@ -35,12 +35,13 @@ Quest 3 (Quest Browser)                      Linux laptop
 ```
 
 - **The room** is static files (HTML, JS) in this repo. It holds no secrets and knows nothing until it is paired with a bridge.
-- **The bridge** runs on the laptop. Its config (pairing secret, Tailscale name, keys) lives in a git-ignored file on the laptop, never in this repo.
+- **The bridge** runs on either bridge computer: the Windows PC or the Linux laptop (CPU only, no GPU). Its config (pairing secret, Tailscale name, keys) lives in a git-ignored file on that computer, never in this repo.
 
 ## The space
 
 - Default: an infinite space in a solid colour or a soft blended gradient, with an optional floor.
-- Passthrough: Quest 3 colour passthrough through WebXR `immersive-ar`.
+- Passthrough: Quest 3 colour passthrough through WebXR `immersive-ar`. The room must clear to a transparent background in passthrough.
+- In passthrough, panels can sit on your real walls and desk (see "Meta platform features").
 - Themed spaces later: realistic or cartoon environments (360 images or glTF scenes).
 - Agents can change the space on request ("make it a sunset") with a `set_environment` tool.
 
@@ -53,11 +54,13 @@ Each agent picks one, and you can change it:
 - Nothing visible.
 - Avatars, later.
 
+Each orb's voice comes from where the orb is (Web Audio spatial panning), so you can hear which agent is talking.
+
 The presence shows state: idle, listening (pulse), thinking, speaking (ripple), waiting for approval.
 
 ## Chat panel
 
-Optional and toggleable. A scrollable panel with the full conversation, each line tagged with the agent's name and colour. Scroll with the thumbstick. A text box with the system keyboard covers typed input.
+Optional and toggleable. A scrollable panel with the full conversation, each line tagged with the agent's name and colour. Scroll with the thumbstick. Typed input uses the Quest system keyboard (see "Meta platform features"), with our own drawn keyboard as a fallback.
 
 ## Talking
 
@@ -65,7 +68,8 @@ Optional and toggleable. A scrollable panel with the full conversation, each lin
 - Always listening, with barge-in so you can interrupt an agent mid-sentence.
 - Both modes, with a toggle on the settings panel.
 - With several agents, you address one by name, or talk to the one you are facing or last spoke with.
-- Speech engine: **(open)** local on the laptop (Whisper-type speech to text, local voice) or cloud voice services. Plan: local first, built so cloud can be swapped in. Depends on the laptop's CPU, GPU and RAM.
+- Speech engine: decided, free and local only, on the bridge computer. Speech to text with whisper.cpp (base.en or small.en on the laptop's CPU), voice with Piper. No paid voice services.
+- Pinch works as push-to-talk when you use your hands instead of controllers.
 
 ## Showing things
 
@@ -85,6 +89,8 @@ Agent tools:
 
 **Placement:** the agent asks where to put something unless the answer is obvious, and offers a default ("in front of you, or pinned on your left?"). You answer by voice or just grab and move it. You can give standing rules ("always put pages on my left") and set how often it asks.
 
+**Text on panels:** text-heavy panels (Markdown, chat, the Chromium fallback) are drawn as WebXR quad or cylinder layers where possible, so text stays sharp (see "Meta platform features").
+
 **HTML on panels:** use Quest Browser's experimental HTML-in-canvas support where it works. Fallback: the bridge renders the page in headless Chromium and streams frames to the panel, sending your clicks back.
 
 ## Agents and permissions
@@ -99,6 +105,33 @@ Agent tools:
 - Resume an existing session: same conversation and the same things in the room, restored where you left them.
 - Start a new session: fresh.
 - The room layout (panels, positions, space) is saved per session on the bridge.
+- In passthrough, panels pinned to the real room are restored with Meta's persistent anchors, so they come back on the same wall or desk.
+
+## Meta platform features
+
+Checked against Meta's Quest Browser WebXR docs (developers.meta.com/horizon/documentation/web) on 2026-12-05. Each feature is requested as optional and checked at runtime, so the room still works if one is missing.
+
+| Feature | How we use it | Notes from Meta's docs |
+|---|---|---|
+| System keyboard | Typed chat and pairing code in VR | Quest Browser 26.1+. Check `session.isSystemKeyboardSupported`. Call `focus()` on a normal `<input type="text">` that is in the page, from an XR `select` event handler, the way Meta's sample does. Read the text from the field's `value` and `input` events: there are no usable key events. Keyboard up = session `visibilitychange` to `visible-blurred`, closed = `blur` then `visible`. Each opening starts a fresh edit. Drawn keyboard stays as fallback. |
+| Hand tracking | Hands work as well as controllers: pinch to select and grab, pinch-hold for push-to-talk | `hand-tracking` optional feature. Meta's design guidance treats hands as a first-class input. |
+| Passthrough | Mixed reality mode | `immersive-ar`, transparent clear colour. |
+| Plane and mesh detection | "Put it on the wall / desk": the agent places panels on real surfaces; mesh labels (table, wall) give it words to use | `plane-detection`, `mesh-detection`. Needs the Quest's space setup; the browser asks permission; planes arrive 2 to 3 s after start. `initiateRoomCapture()` once per session if there are no planes. |
+| Hit test | Point at a real surface to place something | `hit-test`. |
+| Anchors | Pinned panels stay put if you recenter; persistent anchors restore them next time | `anchors`. Persistent: `requestPersistentHandle` / `restorePersistentAnchor`. Only 8 per site, none in private mode, cleared with site data, so we anchor groups of panels, not every panel. |
+| Depth sensing | Later: real objects (your hands, furniture) hide panels behind them | `depth-sensing`. Costs GPU; phase 5 at the earliest. |
+| WebXR Layers | Crisp text panels and the Chromium page stream as quad/cylinder layers; a cube layer for gradient skies | `layers`. Composited directly, so text is sharper and GPU load drops. Layers draw over the scene, so they need care with depth and grabbing. |
+| Fixed foveation | Saves GPU | Low foveation by default, since the room is mostly text (Meta warns text shows foveation artifacts). three.js `renderer.xr.setFoveation`. |
+| Frame rate | Smooth 72 Hz baseline, 90 Hz when the room is light | `session.updateTargetFrameRate` where supported. |
+| Install as an app | The room as an app in the Quest library | PWA with a web manifest, packaged with Meta's PWA tools and sideloaded (developer mode is already on for Tailscale). As a PWA it launches straight into the room: Meta says the icon tap counts as the user action for `requestSession`. |
+
+**Performance rules from Meta's guide:** few draw calls; one light at most and no real-time shadows; KTX2/Basis compressed textures; avoid big overlapping transparent surfaces; stop drawing hidden panels; clear to black or white in VR; update far or idle things less often than every frame; measure each change.
+
+**Comfort:** the room is stationary (no artificial movement). Panels open at a comfortable reading distance, a little below eye level, and never inside arm's reach unless you pull them in. The space never moves on its own.
+
+**Framework (open):** Meta's Immersive Web SDK (IWSDK 1.0, Oct 2026) is built on three.js and gives hands and controllers, grabbing, ray and poke, spatial UI (UIKitML), scene understanding, anchors, spatial audio, the IWER emulator and an MCP server that lets agents test the room on the headset. It needs an npm/Vite build step. Recommended: adopt it from phase 2 and keep phase 1 as the link check.
+
+**Debugging:** Chrome DevTools on the PC through `chrome://inspect` with the Quest on USB; Meta's Immersive Web Emulator / IWER on desktop.
 
 ## Settings panel
 
@@ -122,8 +155,8 @@ Decided: **Tailscale on the Quest.** The Tailscale app is sideloaded on the Ques
 
 ## Tech
 
-- Room: plain three.js with WebXR, no build step needed (ES modules from a CDN, pinned versions). **(open: confirm)**
-- Bridge: Node, `ws`, Claude Agent SDK, Playwright Chromium for page rendering, speech engine per the decision above.
+- Room: three.js with WebXR. Phase 1 uses ES modules from a CDN (pinned three 0.187.0), no build step. **(open)** Move to Meta's IWSDK with a Vite build from phase 2 (see "Meta platform features").
+- Bridge: Node, `ws`, Claude Agent SDK, Playwright Chromium for page rendering, whisper.cpp and Piper for speech. Runs on Windows and Linux.
 - Hosting: the room is served from GitHub Pages for this repo, or by the bridge itself through Tailscale (simpler: one origin, no mixed content). Plan: the bridge serves it; GitHub Pages hosts a demo mode that runs without a bridge.
 
 ## Repo layout
@@ -137,9 +170,9 @@ docs/       this design, test checklists
 ## Phases
 
 1. **Link check.** Room with Enter VR, the gradient space, passthrough toggle, one text panel; bridge hello-world over Tailscale with pairing. Proves HTTPS, wss, mic and WebXR on the Quest 3.
-2. **Voice loop.** Push-to-talk, then always listening with barge-in; one agent's orb; chat panel and typed input.
+2. **Voice loop.** Push-to-talk (controller button or pinch), then always listening with barge-in; one agent's orb with spatial voice; chat panel and typed input with the Quest system keyboard.
 3. **Agents.** Agent SDK sessions, streaming replies, several agents with their own orbs, permissions and in-room approvals, resume vs new.
-4. **Showing things.** Markdown, images, HTML panels (with Chromium fallback), glTF models, sandboxed scenes, `set_environment`, placement questions.
-5. **Polish.** Settings panel complete, reconnects, controls help card, saved layouts, a headset test checklist.
+4. **Showing things.** Markdown, images, HTML panels (with Chromium fallback) on sharp layers, glTF models, sandboxed scenes, `set_environment`, placement questions, placing on real walls and desks with planes, meshes, hit test and anchors.
+5. **Polish.** Settings panel complete, reconnects, controls help card, saved layouts with persistent anchors, install as a Quest app (PWA), performance pass (foveation, frame rate), depth occlusion, a headset test checklist.
 
 Each phase ends with a short checklist for Bobby to run on the Quest 3, since it can't be tested in a real headset from the build side. Page logic is tested on desktop with the Immersive Web Emulator and headless Chromium.
