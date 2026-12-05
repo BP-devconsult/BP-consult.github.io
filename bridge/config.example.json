@@ -2,5 +2,8 @@
   "port": 8787,
   "host": "127.0.0.1",
   "tokenHours": 12,
+  "publicHost": "",
+  "maxBadCodes": 5,
+  "lockSeconds": 60,
   "allowedOrigins": []
 }
