@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Keyboard test frame</title>
+<style>
+  body { margin: 0; font: 15px system-ui, sans-serif; background: #111; color: #eee; }
+  #tap { font-size: 17px; padding: 10px 14px; background: #1f8a3b; color: #fff; border: 0; border-radius: 8px; }
+  #i { font-size: 16px; width: 150px; }
+</style>
+</head>
+<body>
+<!-- Helper for kbtest2.html. It holds one text box and is meant to be embedded as a frame by a page on another site,
+     to see whether the Quest keyboard's text arrives in a frame when it does not arrive in the page itself.
+     It only talks to the page that embeds it, and only about this one box. -->
+<button id="tap">Green box: tap once</button>
+<input id="i" type="text">
+<script>
+'use strict';
+const box = document.getElementById('i');
+const up = (m) => { if (parent !== window) parent.postMessage(Object.assign({ k: 'kbt' }, m), '*'); };
+const act = () => navigator.userActivation ? (navigator.userActivation.isActive ? 'active' : navigator.userActivation.hasBeenActive ? 'sticky' : 'none') : '?';
+const S = () => '{frameFocus=' + (document.hasFocus() ? 'YES' : 'NO') + ' active=' + (document.activeElement ? (document.activeElement.id || document.activeElement.tagName.toLowerCase()) : 'none') +
+  ' doc=' + document.visibilityState + ' activation=' + act() + '}';
+const J = (v) => JSON.stringify(v);
+const log = (line) => up({ ev: 'log', line });
+
+document.getElementById('tap').onclick = (e) => { e.target.textContent = 'Thanks'; e.target.disabled = true; up({ ev: 'tapped', state: S() }); };
+
+function describe(e) {
+  if (e.type.startsWith('key')) return ' key=' + e.key + ' keyCode=' + e.keyCode + ' composing=' + e.isComposing;
+  if (e.type === 'beforeinput' || e.type === 'input') return ' inputType=' + e.inputType + ' data=' + J(e.data);
+  if (e.type.startsWith('composition')) return ' data=' + J(e.data);
+  return '';
+}
+for (const type of ['focus', 'blur', 'keydown', 'keyup', 'beforeinput', 'input', 'compositionstart', 'compositionupdate', 'compositionend', 'change']) {
+  box.addEventListener(type, (e) => { log('box ' + type + describe(e) + ' value=' + J(box.value) + ' ' + S()); up({ ev: 'value', value: box.value }); });
+}
+for (const type of ['focus', 'blur']) addEventListener(type, () => log('window ' + type + ' ' + S()));
+let lastValue = '';
+setInterval(() => { if (box.value !== lastValue) { lastValue = box.value; up({ ev: 'value', value: box.value }); } }, 200);
+
+addEventListener('message', (e) => {
+  const m = e.data;
+  if (e.source !== parent || !m || m.k !== 'kbt') return;
+  if (m.cmd === 'focus') { box.blur(); box.focus(); log('focus requested ' + S()); }
+  else if (m.cmd === 'blur') { box.blur(); }
+  else if (m.cmd === 'report') { log('report value=' + J(box.value) + ' ' + S()); up({ ev: 'value', value: box.value }); }
+  else if (m.cmd === 'stall') {
+    // The embedding page blocks itself for a moment. If this frame keeps ticking meanwhile, it runs in another process.
+    let last = performance.now(), maxGap = 0;
+    const end = last + 1500;
+    const id = setInterval(() => {
+      const now = performance.now(); maxGap = Math.max(maxGap, now - last); last = now;
+      if (now >= end) { clearInterval(id); up({ ev: 'stall', maxGap }); }
+    }, 5);
+    up({ ev: 'stall-started' });
+  }
+});
+up({ ev: 'hello', state: S() });
+</script>
+</body>
+</html>
