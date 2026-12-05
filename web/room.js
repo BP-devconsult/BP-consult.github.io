@@ -275,30 +275,38 @@ const sysField = document.createElement('input');
 sysField.type = 'text'; sysField.autocomplete = 'off'; sysField.setAttribute('aria-label', 'VR message');
 sysField.style.cssText = 'position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0.01;border:0;padding:0';
 document.body.appendChild(sysField);
-let sysTyping = false;
-sysField.addEventListener('input', () => showText('Typing', sysField.value + '|'));
-function finishSystemTyping() {
+let sysTyping = false, lastTyped = '', kbEvents = [];
+// Which events the Quest really fires is shown on the panel, so a failed send tells us why.
+const noteEvent = (name) => { kbEvents.push(name); if (kbEvents.length > 12) kbEvents.shift(); };
+sysField.addEventListener('input', () => { noteEvent('input'); if (sysField.value) lastTyped = sysField.value; showText('Typing', sysField.value + '|'); });
+function finishSystemTyping(why) {
   if (!sysTyping) return;
   sysTyping = false;
-  const t = sysField.value.trim(); sysField.value = '';
-  if (!t) { showText('Keyboard closed', 'Nothing was typed. Click a thumbstick to type again.'); return; }
-  if (window.room.onSend) { showText('You', t); window.room.onSend(t); }
+  // Use the field, or the last thing we saw typed if the Quest cleared the field on close.
+  const t = (sysField.value || lastTyped).trim(); sysField.value = ''; lastTyped = '';
+  const seen = 'Closed by: ' + why + '. Events: ' + (kbEvents.join(', ') || 'none');
+  kbEvents = [];
+  if (!t) { showText('Keyboard closed', 'Nothing reached the page.\n' + seen + '\nClick a thumbstick to type again.'); return; }
+  if (window.room.onSend) { showText('You', t + '\n\n' + seen); window.room.onSend(t); }
   else showText('Not connected', 'There is no bridge connected, so the message "' + t + '" went nowhere.');
 }
-// The Quest does not reliably fire change or blur when its keyboard closes. What it does do is switch the
-// XR session to 'visible-blurred' while the keyboard is up and back to 'visible' when it closes, so that
-// is the signal we use. change, blur and Enter stay as extra triggers; finishSystemTyping only runs once.
-sysField.addEventListener('change', finishSystemTyping);
-sysField.addEventListener('blur', finishSystemTyping);
-sysField.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.keyCode === 13) { e.preventDefault(); finishSystemTyping(); sysField.blur(); } });
+// The Quest does not reliably fire change or blur when its keyboard closes. It does switch the XR session
+// to 'visible-blurred' while the keyboard is up and back to 'visible' when it closes. The typed text can
+// land a moment after that, so we wait briefly before reading it. finishSystemTyping only runs once.
+sysField.addEventListener('change', () => { noteEvent('change'); finishSystemTyping('change'); });
+sysField.addEventListener('blur', () => { noteEvent('blur'); setTimeout(() => finishSystemTyping('blur'), 300); });
+sysField.addEventListener('keydown', (e) => {
+  noteEvent('key ' + (e.key || e.keyCode));
+  if (e.key === 'Enter' || e.keyCode === 13) { e.preventDefault(); finishSystemTyping('Enter'); sysField.blur(); }
+});
 let watchedSession = null;
 function watchKeyboard(session) {
   if (watchedSession === session) return;
   watchedSession = session;
   session.addEventListener('visibilitychange', () => {
+    noteEvent('view ' + session.visibilityState);
     if (session.visibilityState === 'visible' && sysTyping) {
-      finishSystemTyping();
-      sysField.blur(); // unfocus so the next focus() opens the keyboard again
+      setTimeout(() => { finishSystemTyping('keyboard closed'); sysField.blur(); }, 300);
     }
   });
 }
@@ -307,7 +315,7 @@ function openSystemKeyboard() {
   if (!session || !session.isSystemKeyboardSupported) return false;
   watchKeyboard(session);
   if (document.activeElement === sysField) sysField.blur(); // a still-focused field would not reopen it
-  sysField.value = ''; sysTyping = true;
+  sysField.value = ''; lastTyped = ''; kbEvents = []; sysTyping = true;
   sysField.focus();
   showText('Typing', 'Type on the Quest keyboard, then press Enter or Done to send.');
   // If the Quest refused to focus the field, fall back to the drawn keyboard.
@@ -318,7 +326,7 @@ function openSystemKeyboard() {
 const headPos = new THREE.Vector3(), headDir = new THREE.Vector3();
 function toggleKeyboard() {
   if (keyboard.visible) { keyboard.visible = false; return; }
-  if (sysTyping) { finishSystemTyping(); sysField.blur(); return; }
+  if (sysTyping) { finishSystemTyping('thumbstick'); sysField.blur(); return; }
   if (renderer.xr.isPresenting && openSystemKeyboard()) return;
   showDrawnKeyboard();
 }
