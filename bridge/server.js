@@ -11,16 +11,26 @@ import { WebSocketServer } from 'ws';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const webRoot = path.resolve(here, '..', 'web');
 
-const defaults = { port: 8787, host: '127.0.0.1', tokenHours: 12, allowedOrigins: [] };
+const defaults = { port: 8787, host: '127.0.0.1', tokenHours: 12, publicHost: '', allowedOrigins: [], maxBadCodes: 5, lockSeconds: 60 };
 const cfgPath = path.join(here, 'config.json');
 const config = { ...defaults, ...(fs.existsSync(cfgPath) ? JSON.parse(fs.readFileSync(cfgPath, 'utf8')) : {}) };
 
 // ---------- pairing ----------
-let pairCode = null;
+// 8 characters from 31 easy-to-read letters and digits (about 850 billion codes), single use.
+const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+let pairCode = null, badCodes = 0, lockedUntil = 0;
 const tokens = new Map(); // token -> expiry ms
 function newPairCode() {
-  pairCode = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+  pairCode = Array.from({ length: 8 }, () => ALPHABET[crypto.randomInt(ALPHABET.length)]).join('');
   console.log(`\n  Pairing code: ${pairCode}  (single use; type it in the room page)\n`);
+}
+// After a few wrong codes, throw the code away and refuse pairing for a while, so guessing is useless.
+function badCode() {
+  if (++badCodes >= config.maxBadCodes) {
+    badCodes = 0; lockedUntil = Date.now() + config.lockSeconds * 1000;
+    console.log(`  ${config.maxBadCodes} wrong pairing codes: pairing locked for ${config.lockSeconds}s and a new code is below.`);
+    newPairCode();
+  }
 }
 function issueToken() {
   const t = crypto.randomBytes(32).toString('base64url');
@@ -33,7 +43,8 @@ function tokenOk(t) {
   if (exp < Date.now()) { tokens.delete(t); return false; }
   return true;
 }
-const sameCode = (a, b) => typeof a === 'string' && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const norm = (c) => (typeof c === 'string' ? c.toUpperCase().replace(/[^A-Z0-9]/g, '') : '');
+const sameCode = (a, b) => { a = norm(a); return a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b)); };
 
 // ---------- static files ----------
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css',
@@ -57,8 +68,9 @@ function originAllowed(origin, host) {
   if (!origin) return false;
   try {
     const o = new URL(origin);
-    // tailscale serve may pass the local address as Host, so also accept this tailnet's own ts.net names.
-    return o.host === host || (o.protocol === 'https:' && o.hostname.endsWith('.ts.net')) || config.allowedOrigins.includes(origin);
+    // With Tailscale, set publicHost in config.json to this computer's own ts.net name: only that page may connect.
+    if (config.publicHost) return o.protocol === 'https:' && o.host === config.publicHost || config.allowedOrigins.includes(origin);
+    return o.host === host || config.allowedOrigins.includes(origin);
   } catch { return false; }
 }
 
@@ -82,10 +94,13 @@ wss.on('connection', (ws) => {
     if (!authed) {
       if (m.type === 'hello' && tokenOk(m.token)) {
         authed = true;
+      } else if (m.type === 'pair' && Date.now() < lockedUntil) {
+        send({ type: 'auth_failed', locked: true }); return ws.close(4029, 'pairing locked');
       } else if (m.type === 'pair' && pairCode && sameCode(m.code, pairCode)) {
-        authed = true; newPairCode(); // used up: show a fresh code for the next device
+        authed = true; badCodes = 0; newPairCode(); // used up: show a fresh code for the next device
         send({ type: 'paired', token: issueToken() });
       } else {
+        if (m.type === 'pair') badCode();
         send({ type: 'auth_failed' }); return ws.close(4003, 'auth failed');
       }
       clearTimeout(authTimer);
