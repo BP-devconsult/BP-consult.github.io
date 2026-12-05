@@ -151,7 +151,7 @@ scene.add(panel);
 const WELCOME = 'Phase 1 test room.\n\n' +
   'Left stick: move. Right stick: turn. Point and hold grip: grab this panel or the orb. ' +
   'A or X: mic test (the orb pulses with your voice). B or Y: next space. ' +
-  'Click the right thumbstick: room keyboard (point and pull the trigger to type). Left thumbstick, then a trigger pull: Quest keyboard (test).';
+  'To type: point at the message box below and pull the trigger (or click a thumbstick), then press Enter to send.';
 function showText(title, body) { drawPanel(panel, title, body); }
 showText('Claude room', WELCOME);
 
@@ -216,66 +216,31 @@ async function checkXR() {
   setStatus(vr || ar ? 'Ready' : 'No headset found (desktop preview)');
 }
 
-// ---------- in-VR keyboard ----------
-const KB_ROWS = ['1234567890', 'qwertyuiop', "asdfghjkl'", 'zxcvbnm,.?'];
-const keyboard = makePanel(0.9, 0.52, 1024); // tall enough for all five rows
-keyboard.visible = false;
-scene.add(keyboard);
-let typed = '';
-const keys = []; // { x, y, w, h, k } in canvas pixels
-function layoutKeys() {
-  const W = keyboard.userData.canvas.width, top = 110, kh = 78, gap = 8, kw = (W - 40 - gap * 9) / 10;
-  KB_ROWS.forEach((row, r) => [...row].forEach((k, i) => keys.push({ x: 20 + i * (kw + gap), y: top + r * (kh + gap), w: kw, h: kh, k })));
-  const y = top + 4 * (kh + gap), x0 = 20;
-  keys.push({ x: x0, y, w: kw * 2 + gap, h: kh, k: 'Hide' });
-  keys.push({ x: x0 + 2 * (kw + gap), y, w: kw * 4 + gap * 3, h: kh, k: 'Space' });
-  keys.push({ x: x0 + 6 * (kw + gap), y, w: kw * 2 + gap, h: kh, k: 'Del' });
-  keys.push({ x: x0 + 8 * (kw + gap), y, w: kw * 2 + gap, h: kh, k: 'Send' });
-}
-function drawKeyboard(pressed) {
-  const { canvas, tex } = keyboard.userData; const g = canvas.getContext('2d');
+// ---------- message bar ----------
+// A 'Type a message' box under the panel. Point at it and pull the trigger to open the Quest keyboard,
+// like tapping a text field. It moves with the panel when you grab the panel.
+const bar = makePanel(1.0, 0.11, 1024);
+bar.position.set(0, -0.385, 0.002);
+panel.add(bar);
+function drawBar(text, active) {
+  const { canvas, tex } = bar.userData; const g = canvas.getContext('2d');
   g.clearRect(0, 0, canvas.width, canvas.height);
-  g.fillStyle = 'rgba(16,18,36,0.92)'; g.beginPath(); g.roundRect(0, 0, canvas.width, canvas.height, 28); g.fill();
-  g.fillStyle = '#ffffff'; g.font = '40px system-ui, sans-serif';
-  const shown = typed.length > 44 ? '…' + typed.slice(-43) : typed;
-  g.fillText(shown + '|', 28, 66);
-  g.textAlign = 'center'; g.textBaseline = 'middle';
-  for (const key of keys) {
-    g.fillStyle = key === pressed ? '#d97757' : key.k === 'Send' ? '#3a5a8c' : '#2a2f55';
-    g.beginPath(); g.roundRect(key.x, key.y, key.w, key.h, 10); g.fill();
-    g.fillStyle = '#ffffff'; g.font = key.k.length > 1 ? '30px system-ui, sans-serif' : '38px system-ui, sans-serif';
-    g.fillText(key.k, key.x + key.w / 2, key.y + key.h / 2 + 2);
-  }
-  g.textAlign = 'left'; g.textBaseline = 'alphabetic';
-  keyboard.userData.tex.needsUpdate = true;
+  g.fillStyle = active ? 'rgba(40,44,80,0.95)' : 'rgba(16,18,36,0.88)';
+  g.beginPath(); g.roundRect(0, 0, canvas.width, canvas.height, 24); g.fill();
+  g.strokeStyle = active ? '#d97757' : 'rgba(217,119,87,0.5)'; g.lineWidth = 4; g.stroke();
+  g.fillStyle = text ? '#ffffff' : '#8a8fb0'; g.font = '40px system-ui, sans-serif'; g.textBaseline = 'middle';
+  const shown = text ? (text.length > 44 ? '\u2026' + text.slice(-43) : text) + (active ? '|' : '') : 'Type a message\u2026';
+  g.fillText(shown, 32, canvas.height / 2 + 2);
+  g.textBaseline = 'alphabetic'; tex.needsUpdate = true;
 }
-layoutKeys(); drawKeyboard();
+drawBar('', false);
 
-function sendTyped() {
-  const t = typed.trim(); if (!t) return;
-  typed = ''; drawKeyboard();
-  if (window.room.onSend) window.room.onSend(t);
-  else showText('Not connected', 'There is no bridge connected, so the message "' + t + '" went nowhere.');
-}
-function pressKey(uv) {
-  const { canvas } = keyboard.userData;
-  const px = uv.x * canvas.width, py = (1 - uv.y) * canvas.height;
-  const key = keys.find((k) => px >= k.x && px <= k.x + k.w && py >= k.y && py <= k.y + k.h);
-  if (!key) return;
-  if (key.k === 'Space') typed += ' ';
-  else if (key.k === 'Del') typed = typed.slice(0, -1);
-  else if (key.k === 'Send') sendTyped();
-  else if (key.k === 'Hide') { keyboard.visible = false; return; }
-  else typed += key.k;
-  drawKeyboard(key); setTimeout(() => drawKeyboard(), 120);
-}
 // The Quest's own keyboard: focusing a page text field during a VR session brings it up (Quest Browser 26.1+).
-// Following Meta's sample: a plain text input added after the session starts, focused from the session's
-// 'select' event (a trigger pull counts as a user action; a polled thumbstick click does not).
-// So the left thumbstick arms it, and the next trigger pull opens it. The room keyboard stays as the fallback.
-let sysField = null, sysArmed = false, sysTyping = false, lastTyped = '', kbEvents = [], compText = '', beforeBuf = '';
+// Following Meta's sample: a plain text input added after the session starts, focused during a trigger pull
+// (a user action). A thumbstick click also tries to open it.
+let sysField = null, sysTyping = false, lastTyped = '', kbEvents = [], compText = '', beforeBuf = '';
 const noteEvent = (name) => { kbEvents.push(name); if (kbEvents.length > 12) kbEvents.shift(); };
-const showTyping = (t) => showText('Typing', t + '|');
+const showTyping = (t) => drawBar(t, true);
 function ensureSysField() {
   if (sysField) return sysField;
   sysField = document.createElement('input');
@@ -317,11 +282,12 @@ function finishSystemTyping(why) {
   if (!sysTyping) return;
   sysTyping = false;
   pollSystemField();
+  drawBar('', false);
   const t = (sysField.value || lastTyped || compText || beforeBuf).trim();
   lastTyped = ''; compText = ''; beforeBuf = '';
   const seen = 'Closed by: ' + why + '. Events: ' + (kbEvents.join(', ') || 'none');
   kbEvents = [];
-  if (!t) { showText('Keyboard closed', 'Nothing reached the page.\n' + seen + '\nLeft thumbstick then trigger to try again, or the right thumbstick for the room keyboard.'); return; }
+  if (!t) { showText('Keyboard closed', 'Nothing reached the page.\n' + seen + '\nPoint at the message box and pull the trigger to try again.'); return; }
   if (window.room.onSend) { showText('You', t + '\n\n' + seen); window.room.onSend(t); }
   else showText('Not connected', 'There is no bridge connected, so the message "' + t + '" went nowhere.');
 }
@@ -333,46 +299,30 @@ function watchSession(session) {
     noteEvent('view ' + session.visibilityState);
     if (session.visibilityState === 'visible' && sysTyping) finishWhenTextArrives('keyboard closed');
   });
-  // Called inside the trigger's select event, so focus() counts as a user action.
-  session.addEventListener('select', () => {
-    if (!sysArmed) return;
-    sysArmed = false;
-    ensureSysField();
-    lastTyped = ''; compText = ''; beforeBuf = ''; kbEvents = []; sysTyping = true;
-    sysField.focus();
-    showText('Typing', 'Type on the Quest keyboard, then press Enter or Done to send.');
-  });
 }
-function armSystemKeyboard() {
+function openSystemKeyboard() {
   const session = renderer.xr.getSession();
-  if (!session || !session.isSystemKeyboardSupported) return false;
+  if (!session) return false;
+  if (!session.isSystemKeyboardSupported) { showText('Quest keyboard', 'This browser does not offer the Quest keyboard in VR (needs Quest Browser 26.1 or later).'); return false; }
   watchSession(session);
-  sysArmed = true;
-  showText('Quest keyboard', 'Pull a trigger to open the Quest keyboard.');
+  ensureSysField();
+  lastTyped = ''; compText = ''; beforeBuf = ''; kbEvents = []; sysTyping = true;
+  sysField.focus();
+  drawBar('', true);
   return true;
 }
 
 const headPos = new THREE.Vector3(), headDir = new THREE.Vector3();
-// Right thumbstick: the room's own keyboard, which always works. Left thumbstick: the Quest keyboard (still being tested).
-function toggleKeyboard(useSystem = false) {
-  if (keyboard.visible) { keyboard.visible = false; return; }
+// Thumbstick click: open the Quest keyboard, or close it and send.
+function toggleKeyboard() {
   if (sysTyping) { finishSystemTyping('thumbstick'); sysField.blur(); return; }
-  if (sysArmed) { sysArmed = false; showText('Quest keyboard', 'Cancelled.'); return; }
-  if (useSystem && renderer.xr.isPresenting && armSystemKeyboard()) return;
-  showDrawnKeyboard();
-}
-function showDrawnKeyboard() {
-  const head = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
-  head.getWorldPosition(headPos); head.getWorldDirection(headDir); headDir.y = 0; headDir.normalize();
-  keyboard.position.copy(headPos).addScaledVector(headDir, 0.65); keyboard.position.y -= 0.35;
-  keyboard.lookAt(headPos.x, keyboard.position.y + 0.25, headPos.z);
-  keyboard.visible = true;
+  openSystemKeyboard();
 }
 // The text box inside the room is grabbable too, so you can move it where it suits you.
 
 // ---------- controllers: rays, grab, trigger, buttons, sticks ----------
 // Raycast against meshes only (a Sprite would need the camera), then map hits back to what you grab.
-const grabTargets = [panel, core, keyboard];
+const grabTargets = [panel, core];
 const owner = (obj) => (obj === core ? orb : obj);
 const raycaster = new THREE.Raycaster();
 const tmpMat = new THREE.Matrix4();
@@ -398,11 +348,11 @@ const controllers = [0, 1].map((i) => {
     c.attach(obj); c.userData.held = obj;
   });
   c.addEventListener('squeezeend', () => { if (c.userData.held) { scene.attach(c.userData.held); c.userData.held = null; } });
-  c.addEventListener('selectstart', () => {
-    if (!keyboard.visible) return;
+  // Trigger pull on the message box opens the Quest keyboard. three.js passes on the session's select
+  // event right away, so focus() here happens during the user action.
+  c.addEventListener('select', () => {
     aim(c);
-    const hit = raycaster.intersectObject(keyboard, false)[0];
-    if (hit?.uv) pressKey(hit.uv);
+    if (raycaster.intersectObject(bar, false)[0]) { if (!sysTyping) openSystemKeyboard(); }
   });
   rig.add(c);
   const grip = renderer.xr.getControllerGrip(i);
@@ -421,7 +371,7 @@ function pollControllers(dt) {
     const edge = (i) => pressed[i] && !c.userData.prevButtons[i];
     if (edge(4)) toggleMic();                                  // A / X
     if (edge(5)) setEnvironment(spaceNames[(spaceNames.indexOf(currentSpace) + 1) % spaceNames.length]); // B / Y
-    if (edge(3)) toggleKeyboard(c.userData.hand === 'left');   // thumbstick click: left = Quest keyboard, right = room keyboard
+    if (edge(3)) toggleKeyboard();                             // thumbstick click: Quest keyboard
     c.userData.prevButtons = pressed;
 
     const sx = gp.axes[2] || 0, sy = gp.axes[3] || 0;
@@ -473,5 +423,5 @@ checkXR();
 // A small API the bridge (and tests) will drive later.
 // link.js sets room.onSend so typed messages from the VR keyboard reach the bridge.
 window.room = { setEnvironment, setFloor, showText, toggleMic, toggleKeyboard, onSend: null,
-  _test: { pressKey, keyboard, keys, get typed() { return typed; } },
+  _test: { bar, openSystemKeyboard },
   get space() { return currentSpace; }, get mode() { return mode; } };
