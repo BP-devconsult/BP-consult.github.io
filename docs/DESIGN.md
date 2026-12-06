@@ -60,7 +60,7 @@ The presence shows state: idle, listening (pulse), thinking, speaking (ripple), 
 
 ## Chat panel
 
-Optional and toggleable. A scrollable panel with the full conversation, each line tagged with the agent's name and colour. Scroll with the thumbstick. Typed input uses the Quest system keyboard (see "Meta platform features"), with our own drawn keyboard as a fallback.
+Optional and toggleable. A scrollable panel with the full conversation, each line tagged with the agent's name and colour. Scroll with the thumbstick. Typed input uses the Quest system keyboard only (see "Meta platform features", including the current Quest Browser bug).
 
 ## Talking
 
@@ -113,7 +113,7 @@ Checked against Meta's Quest Browser WebXR docs (developers.meta.com/horizon/doc
 
 | Feature | How we use it | Notes from Meta's docs |
 |---|---|---|
-| System keyboard | Typed chat and pairing code in VR | Quest Browser 26.1+. Check `session.isSystemKeyboardSupported`. Call `focus()` on a normal `<input type="text">` that is in the page, from an XR `select` event handler, the way Meta's sample does. Read the text from the field's `value` and `input` events: there are no usable key events. Keyboard up = session `visibilitychange` to `visible-blurred`, closed = `blur` then `visible`. Each opening starts a fresh edit. Drawn keyboard stays as fallback. |
+| System keyboard | Typed chat and pairing code in VR | Quest Browser 26.1+. Check `session.isSystemKeyboardSupported`. Call `focus()` on a normal `<input type="text">` that is in the page, from an XR `select` event handler, the way Meta's sample does. Read the text from the field's `value` and `input` events: there are no usable key events. Keyboard up = session `visibilitychange` to `visible-blurred`, closed = `blur` then `visible`. Each opening starts a fresh edit. Bobby wants only the Quest keyboard, no drawn keyboard. **Known bug (2026-12-05):** on Quest Browser 158 (Bobby's Quest 3) the keyboard opens in immersive sessions but never commits text to the page, even on a bare test page that follows Meta's doc exactly. A bug report for Meta is drafted. Until it is fixed, voice is the main input. |
 | Hand tracking | Hands work as well as controllers: pinch to select and grab, pinch-hold for push-to-talk | `hand-tracking` optional feature. Meta's design guidance treats hands as a first-class input. |
 | Passthrough | Mixed reality mode | `immersive-ar`, transparent clear colour. |
 | Plane and mesh detection | "Put it on the wall / desk": the agent places panels on real surfaces; mesh labels (table, wall) give it words to use | `plane-detection`, `mesh-detection`. Needs the Quest's space setup; the browser asks permission; planes arrive 2 to 3 s after start. `initiateRoomCapture()` once per session if there are no planes. |
