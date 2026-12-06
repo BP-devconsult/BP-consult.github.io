@@ -129,7 +129,7 @@ Checked against Meta's Quest Browser WebXR docs (developers.meta.com/horizon/doc
 
 **Comfort:** the room is stationary (no artificial movement). Panels open at a comfortable reading distance, a little below eye level, and never inside arm's reach unless you pull them in. The space never moves on its own.
 
-**Framework (open):** Meta's Immersive Web SDK (IWSDK 1.0, Oct 2026) is built on three.js and gives hands and controllers, grabbing, ray and poke, spatial UI (UIKitML), scene understanding, anchors, spatial audio, the IWER emulator and an MCP server that lets agents test the room on the headset. It needs an npm/Vite build step. Recommended: adopt it from phase 2 and keep phase 1 as the link check.
+**Framework (decided 2026-12-06):** Meta's Immersive Web SDK (IWSDK 1.0, Oct 2026) is built on three.js and gives hands and controllers, grabbing, ray and poke, spatial UI (UIKitML), scene understanding, anchors, spatial audio, the IWER emulator and an MCP server that lets agents test the room on the headset. It needs an npm/Vite build step. Decided: the room moves to IWSDK from phase 2. Phase 1 stays as the plain three.js link check. The built output is still static files, served by the bridge and GitHub Pages as before.
 
 **Debugging:** Chrome DevTools on the PC through `chrome://inspect` with the Quest on USB; Meta's Immersive Web Emulator / IWER on desktop.
 
@@ -155,7 +155,7 @@ Decided: **Tailscale on the Quest.** The Tailscale app is sideloaded on the Ques
 
 ## Tech
 
-- Room: three.js with WebXR. Phase 1 uses ES modules from a CDN (pinned three 0.187.0), no build step. **(open)** Move to Meta's IWSDK with a Vite build from phase 2 (see "Meta platform features").
+- Room: three.js with WebXR. Phase 1 uses ES modules from a CDN (pinned three 0.187.0), no build step. Decided: from phase 2 the room is built on Meta's IWSDK with its Vite build (see "Meta platform features").
 - Bridge: Node, `ws`, Claude Agent SDK, Playwright Chromium for page rendering, whisper.cpp and Piper for speech. Runs on Windows and Linux.
 - Hosting: the room is served from GitHub Pages for this repo, or by the bridge itself through Tailscale (simpler: one origin, no mixed content). Plan: the bridge serves it; GitHub Pages hosts a demo mode that runs without a bridge.
 
