@@ -72,7 +72,8 @@ function handleRequest(req, res) {
     res.end(data);
   });
 }
-// The keyboard test page (web/kbtest2.html) posts its event log here, so nobody has to copy it out of the headset.
+// The keyboard test page (web/kbtest3.html) posts its event log here, and the room posts a few lines per session about
+// its keyboard (counts and timings, never the typed text), so nobody has to copy a log out of the headset.
 // Only a page this bridge served may post, each post is small, and the file is capped. It lands in kbtest.log (git ignores it).
 function keyboardTestLog(req, res) {
   const host = req.headers['x-forwarded-host'] || req.headers.host;
