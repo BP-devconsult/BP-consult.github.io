@@ -34,6 +34,19 @@ Private to your home network. The Quest shows a "not secure" warning once becaus
 
 The `.pem` files are never committed.
 
+## Updating
+
+In the repo folder: `git pull`. That brings the newest room: GitHub builds it into the `web` folder after each change, so nothing is built on your computer. Restart the bridge only when `bridge/server.js` changed. A restarted bridge has forgotten all pairings, so pair again.
+
+## What it serves
+
+- `/` is the room.
+- `/phase1/` is the first room (plain three.js), kept as a link check.
+- `/kbtest3.html` is the headset test for the Quest keyboard. Run it if typing in VR stops working after a browser update; its lines land in `kbtest.log` next to `server.js`.
+- `/?layers=0` is the room without the "layers" feature in its VR session. Try it if the Quest keyboard opens in the room but your text does not arrive.
+
+After an update of the room, [docs/HEADSET-CHECK.md](../docs/HEADSET-CHECK.md) lists what to try on the Quest and what to send back.
+
 ## Settings
 
 Copy `config.example.json` to `config.json` to change the port or pairing length. `config.json` is never committed.

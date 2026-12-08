@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quest keyboard test 3</title>
+<style>
+  body { font: 18px system-ui, sans-serif; background: #111; color: #eee; margin: 16px; }
+  body.inner { margin: 0; font-size: 13px; overflow: hidden; white-space: nowrap; }
+  button { font-size: 20px; padding: 10px 18px; margin: 4px 6px 4px 0; border-radius: 8px; border: 0; }
+  .go { background: #2563eb; color: #fff; }
+  .go:disabled { background: #334; color: #99a; }
+  #log { width: 100%; height: 300px; font: 13px monospace; background: #000; color: #9f9; margin-top: 8px; }
+  #verdict { font-weight: bold; margin: 10px 0; white-space: pre-wrap; }
+  #xf { width: 400px; height: 58px; border: 0; vertical-align: middle; }
+  #sbx { width: 40px; height: 14px; border: 0; opacity: 0.3; }
+  #targets { display: inline-block; font-size: 12px; color: #889; }
+  #box { font-size: 16px; width: 70px; }
+  #catch { display: inline-block; padding: 0 4px; border: 1px dashed #556; }
+</style>
+</head>
+<body>
+<!-- Diagnostic for the Quest system keyboard in WebXR, third round.
+     What is known: inside VR this browser stops treating the page as focused, and it drops typed text for an
+     unfocused page. A frame from another site runs in its own process and is exempt from that, but the keyboard
+     would not open from such a frame (its box was invisible then, and VR was run by the page around it).
+     This page tries the remaining ways to get text through, in one run:
+       Part 1: the frame from the other site starts VR itself and opens the keyboard from its own, visible box.
+       Part 2: this page starts VR. The frame opens the keyboard from its visible box; then this page opens it and
+               hands the typing over in four different ways; last, it asks the browser to focus the page again.
+     Each part stops at the first way that gets text through. This one file plays every role: the page itself, the frame from the other site, and a small sandboxed frame
+     that is only used to see whether the browser gives it a process of its own. No libraries. -->
+<div id="shellUi" hidden>
+  <h2>Quest keyboard test 3 <small id="ver"></small></h2>
+  <ol>
+    <li>Tap the blue button: <iframe id="xf" title="Part 1 runs in this frame from another site" allow="xr-spatial-tracking"></iframe></li>
+    <li>In VR, follow the floating panel. VR closes by itself when a part is over.</li>
+    <li>If <b>Start part 2</b> shows up below, tap it and follow the panel again.</li>
+  </ol>
+  <button id="start2" class="go" hidden>Start part 2</button>
+  <div id="verdict"></div>
+  <button id="copy">Copy log</button> <span id="sent"></span> <iframe id="sbx" title="process check" sandbox="allow-scripts"></iframe>
+  <textarea id="log" readonly></textarea>
+</div>
+<span id="frameUi" hidden><button id="start1" class="go" disabled>Preparing…</button></span>
+<span id="targets"><input id="box" type="text" autocomplete="off" aria-label="test box"> <span id="catch" tabindex="0">catch</span> <span id="fmsg"></span></span>
+<script>
+'use strict';
+const VERSION = '3.1';
+const params = new URLSearchParams(location.search);
+const role = window.top === window ? 'shell' : (params.get('role') === 'sbx' ? 'sbx' : 'frame');
+const $ = (id) => document.getElementById(id);
+const J = (v) => JSON.stringify(v);
+const PAGES = 'https://bp-devconsult.github.io/BP-consult.github.io/web/kbtest3.html';
+const isLocalTest = ['localhost', '127.0.0.1'].includes(location.hostname); // only a local test may point the frame elsewhere
+const onPagesItself = location.hostname.endsWith('github.io');
+
+// A frame is told to block or to measure: if it keeps ticking while the page that embeds it is busy, the browser
+// runs it in another process. All three roles answer this.
+function stallResponder(m, reply) {
+  let last = performance.now(), maxGap = 0;
+  const end = last + 1500;
+  const id = setInterval(() => {
+    const now = performance.now(); maxGap = Math.max(maxGap, now - last); last = now;
+    if (now >= end) { clearInterval(id); reply({ ev: 'stall', maxGap }); }
+  }, 5);
+  reply({ ev: 'stall-started' });
+}
+
+if (role === 'sbx') {
+  document.body.textContent = '';
+  const up = (m) => parent.postMessage(Object.assign({ k: 'kb3' }, m), '*');
+  addEventListener('message', (e) => { const m = e.data; if (e.source === parent && m && m.k === 'kb3' && m.cmd === 'stall') stallResponder(m, up); });
+  up({ ev: 'hello' });
+} else main();
+
+function main() {
+  const TAG = role === 'shell' ? 'S' : 'F';
+  const runId = params.get('run') || Math.random().toString(36).slice(2, 6);
+  const T0 = Number(params.get('t0')) || Date.now(); // both sides count seconds from the same moment
+  document.body.classList.toggle('inner', role === 'frame');
+  $(role === 'shell' ? 'shellUi' : 'frameUi').hidden = false;
+  const box = $('box'), catcher = $('catch');
+  if (role === 'shell') $('shellUi').appendChild($('targets'));
+
+  // ---------- log: every line ends up in the outer page, which shows it, keeps it and sends it to the PC ----------
+  const lines = [];
+  let session = null, panelDirty = true, peerWin = role === 'frame' ? parent : null;
+  const toPeer = (m) => { try { if (peerWin) peerWin.postMessage(Object.assign({ k: 'kb3' }, m), '*'); } catch (e) {} };
+  const canUpload = role === 'shell' && location.protocol === 'https:' && !onPagesItself;
+  let sentUpTo = 0, upFails = 0, inFlight = false, everSent = false, lastFlush = 0, saveTimer = 0;
+  function addLine(line) {
+    lines.push(line); panelDirty = true;
+    if (role !== 'shell') return;
+    $('log').value += line + '\n';
+    if (!saveTimer) saveTimer = setTimeout(() => { saveTimer = 0; try { localStorage.setItem('kbtest3log', $('log').value.slice(-80000)); } catch (e) {} }, 500);
+    if (performance.now() - lastFlush > 1500) flush();
+  }
+  function L(text) {
+    const line = '[' + runId + ' ' + ((Date.now() - T0) / 1000).toFixed(3) + ' ' + TAG + '] ' + text;
+    addLine(line); toPeer({ ev: 'log', line });
+  }
+  function flush() {
+    lastFlush = performance.now();
+    if (!canUpload || inFlight || upFails >= 3 || sentUpTo >= lines.length) return;
+    const n = lines.length, body = lines.slice(sentUpTo, n).join('\n') + '\n';
+    inFlight = true;
+    fetch('kblog', { method: 'POST', headers: { 'content-type': 'text/plain' }, body, keepalive: body.length < 60000 })
+      .then((r) => { inFlight = false; if (r.ok) { sentUpTo = n; everSent = true; $('sent').textContent = 'Log sent to the PC.'; } else upFails++; })
+      .catch(() => { inFlight = false; upFails++; });
+  }
+
+  // ---------- state ----------
+  const tag = (el) => !el ? 'none' : (el.id ? '#' + el.id : el.tagName.toLowerCase());
+  const ua = () => { const a = navigator.userActivation; return a ? (a.isActive ? 'active' : a.hasBeenActive ? 'sticky' : 'none') : '?'; };
+  const S = () => '{focus=' + (document.hasFocus() ? 'YES' : 'NO') + ' active=' + tag(document.activeElement) + ' doc=' + document.visibilityState +
+    ' act=' + ua() + (session ? ' xr=' + session.visibilityState : '') + '}';
+
+  // ---------- the two test fields, present on both sides ----------
+  // box: a normal text box. catch: plain text that can take focus but cannot be edited; it never asks for a keyboard,
+  // so it leaves the keyboard's state alone, yet typed text may still show up on it as events.
+  const seen = { keys: 0, texts: 0, bi: [], ti: [], kk: [] };
+  const TEXT_EVENTS = ['keydown', 'keyup', 'keypress', 'beforeinput', 'input', 'compositionstart', 'compositionupdate', 'compositionend', 'textInput', 'change'];
+  function describe(e) {
+    if (e.type.startsWith('key')) return ' key=' + e.key + ' keyCode=' + e.keyCode + ' composing=' + e.isComposing;
+    if (e.type === 'beforeinput' || e.type === 'input') return ' inputType=' + e.inputType + ' data=' + J(e.data);
+    if (e.type.startsWith('composition') || e.type === 'textInput') return ' data=' + J(e.data);
+    return '';
+  }
+  function count(e) {
+    if (e.type === 'keydown') { seen.keys++; if (e.key && e.key.length === 1) seen.kk.push(e.key); } // kk: key presses that carry their letter
+    else if (!e.type.startsWith('key') && e.type !== 'change') seen.texts++;
+    if (e.type === 'beforeinput' && typeof e.data === 'string') seen.bi.push(e.data);
+    if (e.type === 'textInput' && typeof e.data === 'string') seen.ti.push(e.data);
+  }
+  for (const [el, name] of [[box, 'box'], [catcher, 'catch']]) for (const type of TEXT_EVENTS.concat(['focus', 'blur'])) el.addEventListener(type, (e) => {
+    count(e); L(name + ' ' + e.type + describe(e) + ' value=' + J(box.value) + ' ' + S());
+  });
+  for (const type of TEXT_EVENTS) document.addEventListener(type, (e) => { // anything that lands somewhere else
+    if (e.target !== box && e.target !== catcher) { count(e); L('(elsewhere: ' + tag(e.target) + ') ' + e.type + describe(e) + ' ' + S()); }
+  }, true);
+  for (const type of ['focus', 'blur']) addEventListener(type, () => L('window ' + type + ' ' + S()));
+  document.addEventListener('visibilitychange', () => L('document visibilitychange ' + S()));
+  document.addEventListener('pointerdown', (e) => L('pointerdown on ' + tag(e.target) + ' ' + S()), true); // shows whether focus comes back by itself or with a tap
+
+  function act(what) {
+    try {
+      if (what === 'focusBox') box.focus();
+      else if (what === 'refocusBox') { box.blur(); box.focus(); }
+      else if (what === 'blur') { const a = document.activeElement; if (a && a !== document.body) a.blur(); getSelection().removeAllRanges(); return; }
+      else if (what === 'winFocus') window.focus();
+      else if (what === 'catch') { catcher.focus(); getSelection().selectAllChildren(catcher); }
+      else if (what === 'clear') { box.value = ''; seen.keys = 0; seen.texts = 0; seen.bi = []; seen.ti = []; seen.kk = []; return; }
+    } catch (e) { L(what + ' failed: ' + e.message); return; }
+    L('did ' + what + ' ' + S());
+  }
+  const other = (what) => toPeer({ cmd: 'act', what });
+  const report = () => ({ value: box.value, keys: seen.keys, texts: seen.texts, bi: seen.bi.slice(0, 30), ti: seen.ti.slice(0, 30), kk: seen.kk.slice(0, 30) });
+  let askId = 0; const asks = new Map();
+  const peerReport = () => new Promise((res) => {
+    const id = ++askId; asks.set(id, res); toPeer({ cmd: 'report', id });
+    later.push({ at: performance.now() + 1200, fn: () => { if (asks.delete(id)) res(null); } });
+  });
+  const bothReports = async () => ({ mine: report(), theirs: await peerReport() });
+
+  // ---------- waits that keep working in VR: checked on timers and on every VR frame ----------
+  const later = [];
+  const sleep = (ms) => new Promise((res) => later.push({ at: performance.now() + ms, fn: res }));
+  function runLater() {
+    const now = performance.now();
+    for (let i = later.length - 1; i >= 0; i--) if (later[i].at <= now) { const f = later[i].fn; later.splice(i, 1); try { f(); } catch (e) { L('error: ' + e.message); } }
+  }
+  let timerTicks = 0, rafTicks = 0, vrMark = null;
+  setInterval(() => { timerTicks++; runLater(); }, 100);
+  (function loop() { rafTicks++; requestAnimationFrame(loop); })();
+  function vrStats(on) { // do this side's ordinary timers and animation frames keep running during VR?
+    if (on) { vrMark = { t: performance.now(), timers: timerTicks, rafs: rafTicks }; return; }
+    if (!vrMark) return;
+    L('during VR (' + ((performance.now() - vrMark.t) / 1000).toFixed(1) + ' s): 100 ms timer ran ' + (timerTicks - vrMark.timers) + ' times, page animation frames ' + (rafTicks - vrMark.rafs));
+    vrMark = null;
+  }
+  const keyboardUp = () => !!session && session.visibilityState === 'visible-blurred';
+  async function waitKeyboard(ms) {
+    const end = performance.now() + ms;
+    while (session && !keyboardUp() && performance.now() < end) await sleep(40);
+    return keyboardUp();
+  }
+  async function waitClosed(ms) { // closed = the session is plainly visible again
+    const end = performance.now() + ms;
+    while (session && session.visibilityState !== 'visible' && performance.now() < end) await sleep(40);
+    return !session || session.visibilityState === 'visible';
+  }
+
+  // ---------- rounds ----------
+  // A round either opens the keyboard and asks for typing (open, optional handover, read), or only checks
+  // something and needs no typing (check). Every round starts with a trigger pull, so that its first action
+  // happens inside a fresh user action.
+  let steps = [], stepIndex = 0, phase = 'idle', closedAt = 0, good = false, partNo = 0, partOpen = false;
+  const results = {};
+  const keysOf = (x) => (x && x.kk ? x.kk.join('') : '');
+  const fromOther = (m, t) => (t && t.value) || m.value || '';
+  const pageOpens = async () => { act('refocusBox'); return waitKeyboard(3500); }; // runs inside the trigger event
+
+  // Does the outer page's box bring the keyboard up while the frame runs VR, and does dropping the focus close it?
+  async function outerBoxCheck() {
+    other('refocusBox');
+    if (!(await waitKeyboard(3000))) { other('blur'); return 'keyboard did not open'; }
+    L('A2: keyboard open ' + S());
+    await sleep(1500); other('blur');
+    if (await waitClosed(2500)) { closedAt = performance.now(); return 'keyboard OPENED, and dropping the focus closed it'; }
+    phase = 'pressdone'; panelDirty = true;
+    await waitClosed(60000); closedAt = performance.now();
+    return 'keyboard OPENED, and dropping the focus did not close it';
+  }
+  // A full-screen request that arrives with a handed-on permission makes the browser focus the page's view first.
+  // If the page lost its focus because that view lost it, this brings the focus back and typed text would arrive.
+  let fsNote = '';
+  addEventListener('message', (e) => {
+    if (e.source !== window || !e.data || e.data.k !== 'kb3fs') return;
+    try { document.documentElement.requestFullscreen().then(() => { fsNote = 'granted'; }, (err) => { fsNote = 'refused (' + err.name + ')'; }); }
+    catch (err) { fsNote = 'failed (' + err.name + ')'; }
+  });
+  async function focusBackCheck() {
+    if (document.hasFocus()) return 'the page already counts as focused';
+    fsNote = 'no answer';
+    try { window.postMessage({ k: 'kb3fs' }, { targetOrigin: location.origin, delegate: 'fullscreen' }); }
+    catch (err) { return 'could not ask (' + err.name + ': ' + err.message + ')'; }
+    await sleep(1500);
+    const during = document.hasFocus();
+    L('B6: full screen ' + fsNote + ', full-screen element ' + tag(document.fullscreenElement) + ' ' + S());
+    if (document.fullscreenElement) document.exitFullscreen().catch((err) => L('B6: leaving full screen failed: ' + err.message)); // not awaited: it may only finish after VR
+    await sleep(700);
+    L('B6: after leaving full screen ' + S());
+    return (document.hasFocus() ? 'page focus CAME BACK' : during ? 'page focus came back only while full screen' : 'page focus did not come back') + ' (full screen ' + fsNote + ')';
+  }
+
+  const PART1 = [
+    { id: 'A1', label: 'the frame runs VR and opens the keyboard from its own box',
+      open: async () => {
+        act('refocusBox'); if (await waitKeyboard(2500)) return true;
+        L('A1: not open after 2.5 s, trying again'); act('refocusBox'); if (await waitKeyboard(2000)) return true;
+        L('A1: still not open, trying window.focus() first'); act('winFocus'); act('refocusBox'); return waitKeyboard(2000);
+      },
+      read: (m) => m.value },
+    { id: 'A2', label: 'the frame runs VR, the outer page opens the keyboard from its box', check: outerBoxCheck },
+  ];
+  const PART2 = [
+    { id: 'B1', label: 'the frame takes the window focus, then opens the keyboard from its own box',
+      prepare: async () => { other('winFocus'); await sleep(700); },
+      open: async () => { other('refocusBox'); return waitKeyboard(3000); }, read: fromOther },
+    { id: 'B2', label: 'page opens the keyboard, then the frame box takes the focus',
+      open: pageOpens, handover: async () => { await sleep(400); other('refocusBox'); }, read: fromOther },
+    { id: 'B3', label: 'frame box focused beforehand, page opens the keyboard, frame takes the window focus back',
+      prepare: async () => { other('refocusBox'); await sleep(500); },
+      open: pageOpens, handover: async () => { await sleep(400); other('winFocus'); }, read: fromOther },
+    { id: 'B4', label: 'frame holds plain text instead of a box, page opens the keyboard, frame takes the window focus',
+      prepare: async () => { other('catch'); await sleep(500); },
+      open: pageOpens, handover: async () => { await sleep(400); other('winFocus'); },
+      read: (m, t) => (t && (t.bi.join('') || t.ti.join('') || keysOf(t) || t.value)) || m.value || '' },
+    { id: 'B5', label: 'page opens the keyboard, then moves its own focus from the box to plain text',
+      open: pageOpens, handover: async () => { await sleep(400); act('catch'); },
+      read: (m) => m.bi.join('') || m.ti.join('') || keysOf(m) || m.value },
+    { id: 'B6', label: 'ask the browser to focus the page again, through a full-screen request', check: focusBackCheck },
+    { id: 'B7', label: 'the page counts as focused again and opens the keyboard from its own box',
+      when: () => document.hasFocus(), open: pageOpens, read: (m) => m.value },
+  ];
+  // After a part 1 that worked, part 2 only looks for a smaller fix: the visible frame box, and the focus trick.
+  const PART2_SHORT = PART2.filter((st) => ['B1', 'B6', 'B7'].includes(st.id));
+
+  async function beginStep() {
+    while (stepIndex < steps.length && steps[stepIndex].when && !steps[stepIndex].when()) {
+      L('ROUND ' + steps[stepIndex].id + ' skipped (' + steps[stepIndex].label + '): its condition is not met ' + S());
+      stepIndex++;
+    }
+    if (stepIndex >= steps.length) return finishPart();
+    const st = steps[stepIndex];
+    phase = 'prepare'; panelDirty = true;
+    act('blur'); other('blur');
+    await sleep(250);
+    if (st.prepare) { try { await st.prepare(); } catch (e) { L('prepare failed: ' + e.message); } }
+    if (!session) return;
+    phase = 'wait'; panelDirty = true;
+    L('ROUND ' + st.id + ' ready (' + st.label + ') ' + S());
+  }
+  function onSelect() {
+    L('trigger ' + S() + ' phase=' + phase);
+    if (phase !== 'wait') return;
+    if (performance.now() - closedAt < 600) { L('trigger ignored: the keyboard just closed'); return; }
+    runStep(steps[stepIndex]); // its first action happens inside this event
+  }
+  async function runStep(st) {
+    act('clear'); other('clear');
+    if (st.check) {
+      phase = 'probe'; panelDirty = true;
+      let result = 'check failed';
+      try { result = await st.check(); } catch (e) { L('check failed: ' + e.message); }
+      if (!session) return;
+      return endStep(st, result);
+    }
+    phase = 'opening'; panelDirty = true;
+    const t1 = performance.now();
+    let opened = false;
+    try { opened = await st.open(); } catch (e) { L('open failed: ' + e.message); }
+    if (!session) return;
+    if (!opened) { // no keyboard seen; look for text anyway, in case one was up without the session saying so
+      const r = await bothReports(), tx = st.read(r.mine, r.theirs) || '';
+      return endStep(st, tx ? 'TEXT ARRIVED ' + J(tx) + ' (the keyboard was not seen opening)' : 'keyboard did not open', r, tx);
+    }
+    L('ROUND ' + st.id + ': keyboard open after ' + Math.round(performance.now() - t1) + ' ms ' + S());
+    if (st.handover) {
+      phase = 'handover'; panelDirty = true;
+      try { await st.handover(); } catch (e) { L('handover failed: ' + e.message); }
+      const t2 = performance.now();
+      await sleep(1500);
+      if (!session) return;
+      if (!keyboardUp()) {
+        const r = await bothReports();
+        if (!st.read(r.mine, r.theirs) && !(await waitKeyboard(1000))) return endStep(st, 'keyboard closed at the handover', r);
+      }
+      L('ROUND ' + st.id + ': ' + Math.round(performance.now() - t2) + ' ms after the handover ' + S());
+    }
+    phase = 'typing'; panelDirty = true;
+    const closed = await waitClosed(60000);
+    if (!session) return;
+    closedAt = performance.now();
+    phase = 'checking'; panelDirty = true;
+    await sleep(500);
+    const r = await bothReports();
+    const text = st.read(r.mine, r.theirs) || '';
+    endStep(st, text ? 'TEXT ARRIVED ' + J(text) : (closed ? 'no text' : 'no text, and the keyboard never closed'), r, text);
+  }
+  function endStep(st, result, r, text) {
+    results[st.id] = result;
+    const side = (x) => x ? 'keys=' + x.keys + ' text events=' + x.texts + ' value=' + J(x.value) +
+      (x.bi.length || x.ti.length || (x.kk || []).length ? ' caught=' + J(x.bi) + '/' + J(x.ti) + '/' + J(x.kk || []) : '') : 'no answer';
+    L('ROUND ' + st.id + ' RESULT: ' + result + (r ? ' | this side: ' + side(r.mine) + ' | other side: ' + side(r.theirs) : '') + ' ' + S());
+    act('blur'); other('blur');
+    if (text && text.length >= 2) { good = true; return finishPart(); }
+    stepIndex++;
+    beginStep();
+  }
+  async function finishPart() {
+    if (!partOpen) return;
+    partOpen = false;
+    phase = 'done'; panelDirty = true;
+    L('PART ' + partNo + ' DONE ' + J(results));
+    partOver({ n: partNo, good, results: Object.assign({}, results) });
+    await sleep(3500);
+    if (session) { try { await session.end(); } catch (e) {} }
+  }
+
+  // ---------- VR: a bare WebGL2 panel with instructions ----------
+  let gl = null, prog = null, tex = null, uM = null, refSpace = null, frameErr = false, lastPaint = 0;
+  const pc = document.createElement('canvas'); pc.width = 1024; pc.height = 640;
+  const g2 = pc.getContext('2d');
+  function wrapText(text, x, y, maxW, lh) {
+    let line = '';
+    for (const word of text.split(' ')) {
+      const test = line ? line + ' ' + word : word;
+      if (g2.measureText(test).width > maxW && line) { g2.fillText(line, x, y); y += lh; line = word; } else line = test;
+    }
+    if (line) { g2.fillText(line, x, y); y += lh; }
+    return y;
+  }
+  function paint() {
+    g2.fillStyle = good ? '#0e3b1d' : '#172033'; g2.fillRect(0, 0, 1024, 640);
+    g2.fillStyle = '#ffffff'; g2.font = 'bold 38px sans-serif';
+    g2.fillText('Keyboard test 3, part ' + partNo + (stepIndex < steps.length ? ': round ' + (stepIndex + 1) + ' of ' + steps.length : ''), 30, 54);
+    g2.font = '34px sans-serif'; g2.fillStyle = '#ffe082';
+    let msg = 'Getting ready…';
+    if (phase === 'wait') msg = 'Pull the trigger.';
+    else if (phase === 'opening') msg = 'Trying to open the keyboard. If none shows up, just wait.';
+    else if (phase === 'handover') msg = 'The keyboard is open. One moment…';
+    else if (phase === 'typing') msg = 'Type ab on the keyboard, then press its check mark.';
+    else if (phase === 'checking') msg = 'Checking…';
+    else if (phase === 'probe') msg = 'One more check. No typing needed, just wait.';
+    else if (phase === 'pressdone') msg = 'Press the check mark on the keyboard to close it.';
+    else if (phase === 'done') msg = (good ? 'TEXT ARRIVED. This way works.' : 'This part is over.') + ' VR closes by itself in a moment.' + (partNo === 1 ? ' Then tap Start part 2 on the page.' : '');
+    let y = wrapText(msg, 30, 110, 964, 42) + 12;
+    g2.font = '26px monospace';
+    for (const k of Object.keys(results)) { g2.fillStyle = results[k].startsWith('TEXT') ? '#7CFC8A' : '#ff9d9d'; g2.fillText((k + ': ' + results[k]).slice(0, 62), 30, y); y += 32; }
+    g2.font = '17px monospace'; g2.fillStyle = '#9fb3c8'; y += 6;
+    for (const line of lines.slice(-Math.max(1, Math.floor((630 - y) / 21)))) { g2.fillText(line.slice(0, 108), 30, y); y += 21; }
+  }
+  function initGL() {
+    const c = document.createElement('canvas');
+    gl = c.getContext('webgl2', { xrCompatible: true, antialias: false });
+    if (!gl) { L('WebGL2 not available: no panel in VR'); return; }
+    const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) L('shader: ' + gl.getShaderInfoLog(s)); return s; };
+    prog = gl.createProgram();
+    gl.attachShader(prog, sh(gl.VERTEX_SHADER, '#version 300 es\nin vec2 p; uniform mat4 m; out vec2 uv;\nvoid main(){ uv = vec2(p.x*0.5+0.5, 0.5-p.y*0.5); gl_Position = m*vec4(p.x*0.64, p.y*0.4, 0.0, 1.0); }'));
+    gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, '#version 300 es\nprecision mediump float; in vec2 uv; uniform sampler2D t; out vec4 c;\nvoid main(){ c = texture(t, uv); }'));
+    gl.bindAttribLocation(prog, 0, 'p'); gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) L('program: ' + gl.getProgramInfoLog(prog));
+    uM = gl.getUniformLocation(prog, 'm');
+    const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  }
+  function mul(a, b) {
+    const o = new Float32Array(16);
+    for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = s; }
+    return o;
+  }
+  const MODEL = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0.32, -1.5, 1]); // panel 1.5 m ahead, a little above eye level
+  function draw(frame) {
+    if (!gl) return;
+    const layer = session.renderState.baseLayer;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
+    if (good) gl.clearColor(0.05, 0.3, 0.12, 1); else gl.clearColor(0.06, 0.07, 0.1, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    const now = performance.now();
+    if (panelDirty && now - lastPaint > 150) {
+      panelDirty = false; lastPaint = now; paint();
+      gl.bindTexture(gl.TEXTURE_2D, tex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, pc);
+    }
+    const pose = frame.getViewerPose(refSpace);
+    if (!pose) return;
+    gl.useProgram(prog); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.bindTexture(gl.TEXTURE_2D, tex);
+    for (const view of pose.views) {
+      const vp = layer.getViewport(view);
+      gl.viewport(vp.x, vp.y, vp.width, vp.height);
+      gl.uniformMatrix4fv(uM, false, mul(mul(view.projectionMatrix, view.transform.inverse.matrix), MODEL));
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+  }
+  function onFrame(t, frame) {
+    if (!session) return;
+    session.requestAnimationFrame(onFrame);
+    try { runLater(); draw(frame); }
+    catch (e) { if (!frameErr) { frameErr = true; L('frame error: ' + e.message); } }
+  }
+  async function startPart(n, list) {
+    if (session) return;
+    L('PART ' + n + ': start tapped ' + S());
+    if (!navigator.xr) return partOver({ n, failed: 'This browser has no WebXR here.' });
+    const asked = performance.now();
+    let s, answered = false;
+    later.push({ at: asked + 15000, fn: () => { if (!answered) partOver({ n, failed: 'VR did not start: no answer from the browser after 15 seconds.' }); } });
+    try { s = await navigator.xr.requestSession('immersive-vr'); answered = true; }
+    catch (e) { answered = true; return partOver({ n, failed: 'Could not start VR (' + e.name + ': ' + e.message + '). If another tab still has a VR page running in the background, close that tab and tap again.' }); }
+    session = s; partNo = n; steps = list; stepIndex = 0; good = false; frameErr = false; partOpen = true;
+    for (const k of Object.keys(results)) delete results[k];
+    L('PART ' + n + ': session started after ' + Math.round(performance.now() - asked) + ' ms, run by the ' + (role === 'shell' ? 'page' : 'frame from the other site') +
+      '. isSystemKeyboardSupported=' + session.isSystemKeyboardSupported + ' ' + S());
+    vrStats(true); toPeer({ ev: 'xr', on: true });
+    session.addEventListener('end', () => {
+      L('PART ' + n + ': session ended ' + J(results) + ' ' + S());
+      session = null; phase = 'idle'; vrStats(false); toPeer({ ev: 'xr', on: false });
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      if (partOpen) { partOpen = false; L('PART ' + n + ' ended early'); partOver({ n, good, early: true, results: Object.assign({}, results) }); }
+      setTimeout(() => { L('2 s after VR ' + S()); flush(); }, 2000);
+      setTimeout(() => { L('8 s after VR ' + S()); flush(); }, 8000);
+    });
+    session.addEventListener('visibilitychange', () => L('xr ' + session.visibilityState + ' ' + S()));
+    session.addEventListener('select', onSelect);
+    try {
+      initGL();
+      session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl) });
+      refSpace = await session.requestReferenceSpace('local');
+    } catch (e) { L('VR setup failed: ' + e.message); }
+    session.requestAnimationFrame(onFrame);
+    beginStep();
+  }
+
+  // ---------- messages between the page and the frame ----------
+  let onPeerExtra = () => {}, partOver = () => {};
+  addEventListener('message', (e) => {
+    const m = e.data;
+    if (!m || m.k !== 'kb3' || !peerWin || e.source !== peerWin) return;
+    if (m.ev === 'log') addLine(m.line);
+    else if (m.cmd === 'act') act(m.what);
+    else if (m.cmd === 'report') toPeer({ ev: 'report', id: m.id, r: report() });
+    else if (m.ev === 'report') { const res = asks.get(m.id); if (res) { asks.delete(m.id); res(m.r); } }
+    else if (m.cmd === 'stall') stallResponder(m, toPeer);
+    else if (m.ev === 'xr') {
+      vrStats(m.on);
+      if (m.on) { L('the other side started VR; here ' + S()); later.push({ at: performance.now() + 2000, fn: () => L('2 s into the other side\'s VR; here ' + S()) }); }
+    } else onPeerExtra(m);
+  });
+
+  if (role === 'frame') {
+    // ----- the frame from the other site: runs part 1, helps in part 2 -----
+    partOver = (p) => { toPeer(Object.assign({ ev: 'part' }, p)); if (p.failed) { L('PART 1 could not run: ' + p.failed); $('fmsg').textContent = 'Could not start.'; } };
+    onPeerExtra = (m) => { if (m.cmd === 'enable') { $('start1').disabled = false; $('start1').textContent = 'Start part 1'; } };
+    $('start1').onclick = () => startPart(1, PART1);
+    L('frame v' + VERSION + ' loaded from ' + location.origin + ' ' + S());
+    toPeer({ ev: 'hello' });
+  } else {
+    // ----- the page itself: shows and uploads the log, runs part 2 -----
+    $('ver').textContent = 'v' + VERSION;
+    try { const old = localStorage.getItem('kbtest3log'); if (old) $('log').value = old + '\n'; } catch (e) {}
+    setInterval(flush, 1500);
+    $('copy').onclick = async () => {
+      try { await navigator.clipboard.writeText($('log').value); $('sent').textContent = 'Copied.'; }
+      catch (e) { $('log').focus(); $('log').select(); document.execCommand('copy'); $('sent').textContent = 'Copied (fallback).'; }
+    };
+    L('Keyboard test ' + VERSION + ' run ' + runId + ' at ' + new Date().toISOString());
+    L('Browser: ' + navigator.userAgent);
+    L('Page: ' + location.protocol + '//' + (onPagesItself ? location.host : 'lan') + location.pathname + ' secure=' + isSecureContext + ' coop=' + params.has('coop') + ' ' + S());
+    L('Browser offers: fenced frames ' + ('HTMLFencedFrameElement' in window) + ', EditContext ' + ('EditContext' in window) + ', virtualKeyboard ' + ('virtualKeyboard' in navigator) +
+      ', full screen ' + !!document.fullscreenEnabled + ', touch points ' + navigator.maxTouchPoints);
+
+    const say = (text) => { $('verdict').textContent = text; };
+    const showPart2 = () => { $('start2').hidden = false; $('start2').scrollIntoView({ block: 'center' }); };
+    let part1Good = false;
+    $('start2').onclick = () => startPart(2, part1Good ? PART2_SHORT : PART2);
+    const summary = {};
+    const finishPartHere = (p) => {
+      if (p.failed) { L('PART ' + p.n + ' could not run: ' + p.failed); say(p.failed + (p.n === 1 ? '\nYou can still tap Start part 2.' : '')); if (p.n === 1) showPart2(); return; }
+      Object.assign(summary, p.results);
+      const rows = Object.keys(summary).map((k) => k + ': ' + summary[k]).join('\n');
+      if (p.early) {
+        say('VR closed before part ' + p.n + ' was finished. Tap ' + (p.n === 1 ? 'the blue button' : 'Start part 2') + ' again to redo it.\n' + rows);
+        if (p.n === 1) showPart2();
+      } else if (p.n === 1) {
+        part1Good = !!p.good;
+        say((p.good ? 'TEXT ARRIVED in part 1. That way works.\nOne short extra part shows whether a smaller fix works too: tap Start part 2.' : 'Part 1 did not get text through. Tap Start part 2.') + '\n' + rows);
+        showPart2();
+      } else {
+        say((p.good ? 'TEXT ARRIVED in part 2. ' : part1Good ? 'Part 2 got no text through, part 1 did. ' : 'Nothing got text through. ') + 'All done, thank you.\n' + rows);
+        $('start2').hidden = true; L('ALL DONE ' + J(summary));
+      }
+      flush();
+    };
+    partOver = finishPartHere;
+
+    // the two frames, and whether the browser gives each a process of its own
+    const tests = []; let testing = null, prepared = false, frameHello = false;
+    const xf = $('xf'), sbx = $('sbx');
+    let sbxWin = null;
+    function ready() { if (prepared) return; prepared = true; toPeer({ cmd: 'enable' }); flush(); }
+    function nextTest() {
+      testing = tests.shift() || null;
+      if (testing) testing.win().postMessage({ k: 'kb3', cmd: 'stall' }, '*'); else ready();
+    }
+    function stallMessage(m, who) {
+      if (!testing || testing.who !== who) return false;
+      if (m.ev === 'stall-started') { const end = performance.now() + 400; while (performance.now() < end) { /* busy on purpose */ } return true; }
+      if (m.ev !== 'stall') return false;
+      const separate = m.maxGap < 200;
+      L(who + ': process check gap=' + Math.round(m.maxGap) + ' ms -> ' + (separate ? 'SEPARATE process from this page' : 'same process as this page'));
+      // The frame from the other site only helps in a process of its own. If it is not, load this page once more in
+      // a way that asks for one (the bridge adds the header for ?coop=1), which pushes the frame out.
+      if (who === 'frame from the other site' && !separate && canUpload && !params.has('coop') && !session) {
+        L('reloading with coop=1 to try to get the frame into a separate process'); flush();
+        params.set('coop', '1'); setTimeout(() => location.replace(location.pathname + '?' + params.toString()), 800);
+        return true;
+      }
+      nextTest(); return true;
+    }
+    onPeerExtra = (m) => {
+      if (m.ev === 'hello') { frameHello = true; tests.push({ who: 'frame from the other site', win: () => xf.contentWindow }); if (!testing) nextTest(); }
+      else if (m.ev === 'part') finishPartHere(m);
+      else stallMessage(m, 'frame from the other site');
+    };
+    addEventListener('message', (e) => {
+      const m = e.data;
+      if (!m || m.k !== 'kb3' || !sbxWin || e.source !== sbxWin) return;
+      if (m.ev === 'hello') { tests.push({ who: 'sandboxed frame from this same site', win: () => sbxWin }); if (!testing) nextTest(); }
+      else stallMessage(m, 'sandboxed frame from this same site');
+    });
+    if (onPagesItself) {
+      say('Open this page from the PC instead (the same address as the room, ending in /kbtest3.html). From here the frame would not be on another site, so the test would say nothing.');
+    } else {
+      const frameUrl = new URL((isLocalTest && params.get('x')) || PAGES);
+      frameUrl.search = '?role=frame&run=' + runId + '&t0=' + T0;
+      xf.src = frameUrl.href; peerWin = xf.contentWindow;
+      sbx.src = location.pathname + '?role=sbx'; sbxWin = sbx.contentWindow;
+      setTimeout(() => {
+        if (!prepared) { L('frames: no full answer after 7 s; going on'); testing = null; tests.length = 0; ready(); }
+        if (!frameHello) {
+          L('the frame from the other site did not load');
+          say('The blue button comes from another site and did not load. Check the internet connection and reload this page.\nYou can still tap Start part 2, but part 1 is the important one.');
+          showPart2();
+        }
+      }, 7000);
+    }
+  }
+  window.kb3 = { L, S, lines, results, act, report, get phase() { return phase; }, get session() { return session; }, get good() { return good; } };
+}
+</script>
+</body>
+</html>

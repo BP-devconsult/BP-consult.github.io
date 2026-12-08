@@ -50,12 +50,19 @@ const sameCode = (a, b) => { a = norm(a); return a.length === b.length && crypto
 
 // ---------- static files ----------
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css',
-  '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.glb': 'model/gltf-binary', '.svg': 'image/svg+xml' };
+  '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.glb': 'model/gltf-binary', '.svg': 'image/svg+xml',
+  '.wasm': 'application/wasm', '.mp3': 'audio/mpeg', '.uikitml': 'text/plain; charset=utf-8',
+  '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
+// Whatever goes wrong while one request is answered (an address that cannot be read, for example) is that request's
+// problem: it gets "400 Bad Request", and the bridge goes on.
 function handleRequest(req, res) {
+  try { answer(req, res); } catch { if (!res.headersSent) res.writeHead(400); res.end(); }
+}
+function answer(req, res) {
   const url = new URL(req.url, 'http://x');
   let p = decodeURIComponent(url.pathname);
   if (p === '/health') { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('ok'); }
-  if (p === '/kblog') return keyboardTestLog(req, res);
+  if (p.endsWith('/kblog')) return keyboardTestLog(req, res); // under any folder: the old room posts to /phase1/kblog
   if (p.endsWith('/')) p += 'index.html';
   const file = path.resolve(webRoot, '.' + p);
   if (!file.startsWith(webRoot + path.sep)) { res.writeHead(403); return res.end(); }
@@ -104,26 +111,24 @@ function originAllowed(origin, host) {
 }
 
 const wss = new WebSocketServer({ noServer: true, maxPayload: 1 << 20 });
-server.on('upgrade', (req, socket, head) => {
-  const url = new URL(req.url, 'http://x');
-  const host = req.headers['x-forwarded-host'] || req.headers.host;
-  if (url.pathname !== '/ws' || !originAllowed(req.headers.origin, host)) {
-    socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); return socket.destroy();
-  }
-  wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws));
-});
+// Opens the socket for a request that asks for /ws from a page that may connect (`allowed` says which), and refuses
+// every other one, also one whose address cannot be read.
+function socketRequests(allowed) {
+  return (req, socket, head) => {
+    socket.on('error', () => {}); // a connection that breaks off here must not stop the bridge
+    let ok = false;
+    try { ok = new URL(req.url, 'http://x').pathname === '/ws' && allowed(req); } catch {}
+    if (!ok) { socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); return socket.destroy(); }
+    wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws));
+  };
+}
+server.on('upgrade', socketRequests((req) => originAllowed(req.headers.origin, req.headers['x-forwarded-host'] || req.headers.host)));
 
 // Home network: https straight from this computer with a self-signed certificate. No proxy in between,
 // so the page must come from exactly the address the headset used.
 if (config.lanPort > 0) {
   const lan = https.createServer({ cert: fs.readFileSync(path.resolve(here, config.lanCert)), key: fs.readFileSync(path.resolve(here, config.lanKey)) }, handleRequest);
-  lan.on('upgrade', (req, socket, head) => {
-    const url = new URL(req.url, 'https://x');
-    if (url.pathname !== '/ws' || req.headers.origin !== `https://${req.headers.host}`) {
-      socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); return socket.destroy();
-    }
-    wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws));
-  });
+  lan.on('upgrade', socketRequests((req) => req.headers.origin === `https://${req.headers.host}`));
   lan.listen(config.lanPort, '0.0.0.0', () => console.log(`Home network: https://<this computer's Wi-Fi address>:${config.lanPort}/`));
 }
 
@@ -132,8 +137,12 @@ wss.on('connection', (ws) => {
   const send = (m) => ws.readyState === 1 && ws.send(JSON.stringify(m));
   const authTimer = setTimeout(() => { if (!authed) ws.close(4001, 'auth timeout'); }, 30_000);
 
+  // A broken frame or a message over the size limit ends that one connection (the socket library closes it).
+  // Without this listener the error would stop the whole bridge.
+  ws.on('error', () => {});
   ws.on('message', (raw) => {
     let m; try { m = JSON.parse(raw); } catch { return; }
+    if (m === null || typeof m !== 'object') return; // "null", a number, a bare text: not a message
     if (!authed) {
       if (m.type === 'hello' && tokenOk(m.token)) {
         authed = true;

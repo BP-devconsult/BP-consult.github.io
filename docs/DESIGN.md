@@ -113,14 +113,14 @@ Checked against Meta's Quest Browser WebXR docs (developers.meta.com/horizon/doc
 
 | Feature | How we use it | Notes from Meta's docs |
 |---|---|---|
-| System keyboard | Typed chat and pairing code in VR | Quest Browser 26.1+. Check `session.isSystemKeyboardSupported`. Keyboard up = session `visibilitychange` to `visible-blurred`, closed = back to `visible`. Each opening starts a fresh edit. Bobby wants only the Quest keyboard, no drawn keyboard. **Typing needs a detour on Quest Browser 158** (measured on Bobby's Quest 3 on 2026-12-06; Meta's own sample fails the same way). Two facts: (1) While an immersive session runs, the browser does not count the page as focused (`document.hasFocus()` is false), and Chromium throws away keyboard text for a page that is not focused: only empty key presses (code 229) arrive. A frame that runs in a process of its own is exempt. (2) Only a text box in the page itself brings the keyboard up. A box in a frame never does, whichever of the two runs the session. **What works, and what any new room must keep:** inside the XR `select` handler, call `blur()` then `focus()` on a plain visible `<input type="text">` in the page. 0.4 s after `visible-blurred`, if `document.hasFocus()` is false, a plain visible box in a frame from another site does the same and takes the typing over. That frame is `web/kb.html`, loaded from GitHub Pages, so it needs internet; the Enter buttons live in it, so it has seen a tap. Read the text from that box's `input` events: the keyboard rewrites the whole word at every key, sends no usable key events, and its check mark ends with a `change` event. Proven in the room on 2026-12-06 (`web/room.js`). `web/kbtest3.html` is the headset test that found this: run it again if a browser update breaks typing. |
+| System keyboard | Typed chat and pairing code in VR | Quest Browser 26.1+. Check `session.isSystemKeyboardSupported`. Keyboard up = session `visibilitychange` to `visible-blurred`, closed = back to `visible`. Each opening starts a fresh edit. Bobby wants only the Quest keyboard, no drawn keyboard. **Typing needs a detour on Quest Browser 158** (measured on Bobby's Quest 3 on 2026-12-06; Meta's own sample fails the same way). Two facts: (1) While an immersive session runs, the browser does not count the page as focused (`document.hasFocus()` is false), and Chromium throws away keyboard text for a page that is not focused: only empty key presses (code 229) arrive. A frame that runs in a process of its own is exempt. (2) Only a text box in the page itself brings the keyboard up. A box in a frame never does, whichever of the two runs the session. **What works, and what any new room must keep:** inside the XR `select` handler, call `blur()` then `focus()` on a plain visible `<input type="text">` in the page. 0.4 s after `visible-blurred`, if `document.hasFocus()` is false, a plain visible box in a frame from another site does the same and takes the typing over. That frame is `web/kb.html`, loaded from GitHub Pages, so it needs internet; the Enter buttons live in it, so it has seen a tap. Read the text from that box's `input` events: the keyboard rewrites the whole word at every key, sends no usable key events, and its check mark ends with a `change` event. Proven in the phase 1 room on 2026-12-06 (now `web/phase1/room.js`); the IWSDK room carries the same recipe in `room/src/keyboard/`. `web/kbtest3.html` is the headset test that found this: run it again if a browser update breaks typing. |
 | Hand tracking | Hands work as well as controllers: pinch to select and grab, pinch-hold for push-to-talk | `hand-tracking` optional feature. Meta's design guidance treats hands as a first-class input. |
 | Passthrough | Mixed reality mode | `immersive-ar`, transparent clear colour. |
 | Plane and mesh detection | "Put it on the wall / desk": the agent places panels on real surfaces; mesh labels (table, wall) give it words to use | `plane-detection`, `mesh-detection`. Needs the Quest's space setup; the browser asks permission; planes arrive 2 to 3 s after start. `initiateRoomCapture()` once per session if there are no planes. |
 | Hit test | Point at a real surface to place something | `hit-test`. |
 | Anchors | Pinned panels stay put if you recenter; persistent anchors restore them next time | `anchors`. Persistent: `requestPersistentHandle` / `restorePersistentAnchor`. Only 8 per site, none in private mode, cleared with site data, so we anchor groups of panels, not every panel. |
 | Depth sensing | Later: real objects (your hands, furniture) hide panels behind them | `depth-sensing`. Costs GPU; phase 5 at the earliest. |
-| WebXR Layers | Crisp text panels and the Chromium page stream as quad/cylinder layers; a cube layer for gradient skies | `layers`. Composited directly, so text is sharper and GPU load drops. Layers draw over the scene, so they need care with depth and grabbing. |
+| WebXR Layers | Crisp text panels and the Chromium page stream as quad/cylinder layers; a cube layer for gradient skies | `layers`. Composited directly, so text is sharper and GPU load drops. Layers draw over the scene, so they need care with depth and grabbing. The IWSDK room always offers `layers` in its session request; the phase 1 room, where typing was proven, never did. An address ending in `?layers=0` leaves it out (see `docs/HEADSET-CHECK.md`). |
 | Fixed foveation | Saves GPU | Low foveation by default, since the room is mostly text (Meta warns text shows foveation artifacts). three.js `renderer.xr.setFoveation`. |
 | Frame rate | Smooth 72 Hz baseline, 90 Hz when the room is light | `session.updateTargetFrameRate` where supported. |
 | Install as an app | The room as an app in the Quest library | PWA with a web manifest, packaged with Meta's PWA tools and sideloaded (developer mode is already on for Tailscale). As a PWA it launches straight into the room: Meta says the icon tap counts as the user action for `requestSession`. |
@@ -155,17 +155,25 @@ Decided: **Tailscale on the Quest.** The Tailscale app is sideloaded on the Ques
 
 ## Tech
 
-- Room: three.js with WebXR. Phase 1 uses ES modules from a CDN (pinned three 0.187.0), no build step. Decided: from phase 2 the room is built on Meta's IWSDK with its Vite build (see "Meta platform features").
+- Room: from phase 2 built on Meta's Immersive Web SDK (`@iwsdk/core` 1.2, three.js inside) with a Vite build; sources in `room/`, built files in `web/` (see "Repo layout"). The phase 1 room (plain three.js 0.187.0 as ES modules from a CDN, no build step) stays at `web/phase1/` as the link check.
 - Bridge: Node, `ws`, Claude Agent SDK, Playwright Chromium for page rendering, whisper.cpp and Piper for speech. Runs on Windows and Linux.
 - Hosting: the room is served from GitHub Pages for this repo, or by the bridge itself through Tailscale (simpler: one origin, no mixed content). Plan: the bridge serves it; GitHub Pages hosts a demo mode that runs without a bridge.
 
 ## Repo layout
 
 ```
-web/        the room (static files)
-bridge/     the laptop bridge (Node)
-docs/       this design, test checklists
+room/                 the room's sources (Vite + Meta's IWSDK), with unit tests and emulator tests
+room/public/          files that go into the build as they are: the Quest keyboard's helper frame (kb.html),
+                      the headset keyboard test (kbtest3.html), the phase 1 room (phase1/), the scene, the panel
+web/                  the built room: static files, written by the build only, never by hand
+bridge/               the bridge on your computer (Node); it serves web/
+docs/                 this design, and HEADSET-CHECK.md: what to try on the Quest after an update of the room
+.github/workflows/    build-room.yml builds room/ into web/
 ```
+
+**Build.** Only sources are pushed. After a push to `main` that changes `room/`, GitHub Actions runs the unit tests and builds the room in one job, which can only read the repo. A second job, which runs no code from npm, commits the result to `web/` ("Build the room from ...") and asks GitHub Pages to publish it. The bridge serves `web/` from its copy of the repo, so `git pull` on the computer brings the new room; nothing is built there. To work on the room itself: in `room/`, `npm ci`, then `npm test` (unit tests), `npm run build`, and `npm run test:emulator` (the built room in headless Chrome with Meta's WebXR emulator; needs Chrome and `npm install` in `bridge/`).
+
+**Kept as they are.** `kb.html` and `kbtest3.html` were proven on the headset and keep their content and their GitHub Pages addresses; the phase 1 room stays unchanged under `web/phase1/`. A unit test holds their fingerprints. After any change to `kb.html`, typing has to be checked on the headset again.
 
 ## Phases
 
@@ -176,3 +184,5 @@ docs/       this design, test checklists
 5. **Polish.** Settings panel complete, reconnects, controls help card, saved layouts with persistent anchors, install as a Quest app (PWA), performance pass (foveation, frame rate), depth occlusion, a headset test checklist.
 
 Each phase ends with a short checklist for Bobby to run on the Quest 3, since it can't be tested in a real headset from the build side. Page logic is tested on desktop with the Immersive Web Emulator and headless Chromium.
+
+**Where it stands (2026-12-08).** Phase 1 is done. Phase 2 is built in three parts. 2A, the room rebuilt on IWSDK: the five spaces and passthrough, the orb, a scrolling chat panel with typed chat through the Quest keyboard, controllers and hands (point and pull the trigger or pinch), a grab bar for the panel, the mic test, the bridge link. It is built and waits for its headset check. 2B is the voice loop (speech to text and text to speech on the bridge, push-to-talk, the orb's voice). 2C is always listening, barge-in and pinch to talk.

@@ -1,0 +1,133 @@
+<!--
+  The room's chat panel. Sizes are centimetres: the panel is one metre wide.
+  Eight rows show the newest lines of the conversation (who-1/text-1 is the top row).
+  Every element whose text the room sets needs some text here (the dots), or it gets no text to draw with.
+  "bar" is the message box: point at it and pull the trigger (or pinch) to type with the Quest keyboard.
+-->
+<style>
+  .panel {
+    flex-direction: column;
+    width: 100;
+    padding-top: 3;
+    padding-bottom: 3;
+    padding-left: 4;
+    padding-right: 4;
+    gap: 2;
+    border-radius: 3;
+    border-width: 0.15;
+    border-color: #3a3b40;
+    background-color: #14161b;
+  }
+
+  .header {
+    flex-direction: row;
+    align-items: flex-end;
+    justify-content: space-between;
+  }
+
+  .title {
+    color: #fafaf7;
+    font-size: 3.4;
+    font-weight: 700;
+  }
+
+  .status {
+    color: #9aa0aa;
+    font-size: 2.3;
+  }
+
+  .rows {
+    flex-direction: column;
+    justify-content: flex-end;
+    height: 36;
+    overflow: hidden;
+  }
+
+  .row {
+    flex-direction: row;
+    align-items: flex-start;
+    flex-shrink: 0;
+    min-height: 4.5;
+    gap: 1.5;
+  }
+
+  .who {
+    width: 12;
+    flex-shrink: 0;
+    color: #fafaf7;
+    font-size: 2.8;
+    font-weight: 700;
+    line-height: 1.5;
+  }
+
+  .text {
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 0;
+    color: #e8e9ec;
+    font-size: 2.8;
+    line-height: 1.5;
+    word-break: break-word;
+  }
+
+  .bar {
+    flex-direction: row;
+    align-items: center;
+    height: 7.5;
+    padding-left: 2.5;
+    padding-right: 2.5;
+    border-radius: 2;
+    border-width: 0.2;
+    border-color: #4a4c53;
+    background-color: #232427;
+    cursor: pointer;
+  }
+
+  .bar-text {
+    color: #9aa0aa;
+    font-size: 3;
+  }
+</style>
+<div class="panel">
+  <div class="header">
+    <span id="title" class="title">Claude room</span>
+    <span id="status" class="status">Not connected</span>
+  </div>
+  <div class="rows">
+    <div class="row">
+      <span id="who-1" class="who">.</span>
+      <span id="text-1" class="text">.</span>
+    </div>
+    <div class="row">
+      <span id="who-2" class="who">.</span>
+      <span id="text-2" class="text">.</span>
+    </div>
+    <div class="row">
+      <span id="who-3" class="who">.</span>
+      <span id="text-3" class="text">.</span>
+    </div>
+    <div class="row">
+      <span id="who-4" class="who">.</span>
+      <span id="text-4" class="text">.</span>
+    </div>
+    <div class="row">
+      <span id="who-5" class="who">.</span>
+      <span id="text-5" class="text">.</span>
+    </div>
+    <div class="row">
+      <span id="who-6" class="who">.</span>
+      <span id="text-6" class="text">.</span>
+    </div>
+    <div class="row">
+      <span id="who-7" class="who">.</span>
+      <span id="text-7" class="text">.</span>
+    </div>
+    <div class="row">
+      <span id="who-8" class="who">.</span>
+      <span id="text-8" class="text">.</span>
+    </div>
+  </div>
+  <div id="bar" class="bar">
+    <span id="bar-text" class="bar-text">Type a message</span>
+  </div>
+</div>

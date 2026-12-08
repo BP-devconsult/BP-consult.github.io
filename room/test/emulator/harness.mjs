@@ -1,0 +1,224 @@
+// Shared parts of the emulator tests: the real bridge, headless Chrome, and Meta's WebXR emulator (IWER)
+// in front of the BUILT room (web/). Nothing here is shipped to the headset.
+import puppeteer from 'puppeteer-core';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+export const repoRoot = path.resolve(here, '..', '..', '..');
+export const PORT = Number(process.env.BRIDGE_PORT || 8787);
+// The page comes from 127.0.0.1 and the keyboard frame from localhost: two different sites, as on the headset
+// (bridge address there, GitHub Pages for the frame). Both count as secure, so WebXR and the mic work over http.
+export const PAGE = `http://127.0.0.1:${PORT}`;
+export const FRAME = `http://localhost:${PORT}`;
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const failures = [];
+export function check(name, ok, detail = '') {
+  console.log((ok ? '  ok    ' : '  FAIL  ') + name + (ok || !detail ? '' : '  -> ' + detail));
+  if (!ok) failures.push(name);
+  return ok;
+}
+export const failed = () => failures.slice();
+
+async function healthy() {
+  try { const r = await fetch(`${PAGE}/health`); return r.ok && (await r.text()) === 'ok'; } catch { return false; }
+}
+
+let bridge = null;
+export const bridgeLog = [];
+/**
+ * Starts bridge/server.js and waits until it answers. A bridge that already runs is not used: it may be running
+ * older code, and its pairing code cannot be read from here.
+ */
+export async function startBridge() {
+  if (await healthy()) throw new Error(`A bridge already answers at ${PAGE}. Stop it first: these tests start their own.`);
+  bridge = spawn(process.execPath, ['server.js'], { cwd: path.join(repoRoot, 'bridge'), stdio: ['ignore', 'pipe', 'pipe'] });
+  const keep = (b) => { bridgeLog.push(String(b)); if (bridgeLog.length > 200) bridgeLog.shift(); };
+  bridge.stdout.on('data', keep); bridge.stderr.on('data', keep);
+  for (let i = 0; i < 50; i++) { if (await healthy()) return { started: true }; await sleep(100); }
+  throw new Error('The bridge did not start: ' + bridgeLog.join(''));
+}
+/** The pairing code the bridge printed last (only when this harness started it). */
+export function pairingCode() {
+  const all = bridgeLog.join('').match(/Pairing code: ([A-Z0-9]{8})/g);
+  return all ? all[all.length - 1].slice(-8) : null;
+}
+export function stopBridge() { if (bridge) { bridge.kill(); bridge = null; } }
+
+const iwerSource = fs.readFileSync(path.join(here, '..', '..', 'node_modules', 'iwer', 'build', 'iwer.min.js'), 'utf8');
+
+/**
+ * Opens headless Chrome with the emulator installed in the top page before the room's own code runs.
+ * options.inject(extra) may add its own page script (a model of the Quest keyboard, for example).
+ */
+export async function openBrowser({ inject = null, injectArg = null, slowStart = 0, failStarts = 0, media = false } = {}) {
+  const args = ['--no-sandbox', '--no-proxy-server', '--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-certificate-errors'];
+  // media: true gives the page Chrome's stand-in microphone (a beep twice a second) without a permission question;
+  // a path to a .wav file makes that file the microphone's sound, played over and over.
+  if (media) args.push('--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream');
+  if (typeof media === 'string') args.push('--use-file-for-fake-audio-capture=' + media);
+  args.push(...(process.env.CHROME_ARGS || '').split(' ').filter(Boolean));
+  const browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', args });
+  const page = await browser.newPage();
+  await page.setViewport({ width: 1280, height: 800 });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push('page error: ' + e.message));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push('console error: ' + m.text()); });
+  page.on('requestfailed', (r) => errors.push('request failed: ' + r.url() + ' ' + (r.failure()?.errorText || '')));
+  await page.evaluateOnNewDocument((src, slowStart, failStarts) => {
+    if (window.top !== window) return; // frames get no emulator
+    (0, eval)(src);
+    const device = new IWER.XRDevice(Object.assign({}, IWER.metaQuest3, { isSystemKeyboardSupported: true }));
+    device.installRuntime({ forceInstall: true });
+    // A real head is never at the exact middle of the room. At the emulator's own start (0, 1.6, 0, looking level)
+    // the middle point of the floor lies exactly in the camera's plane, and Chrome's software renderer then draws
+    // the whole floor wrongly: one flat colour, and in front of the lower half of the panel. A millionth of a
+    // millimetre off is enough for a right picture (measured); the test headset stands 3 cm back.
+    device.position.set(0, 1.6, 0.03);
+    window.__dev = device;
+    window.__requests = 0;
+    const orig = navigator.xr.requestSession.bind(navigator.xr);
+    navigator.xr.requestSession = async (...a) => {
+      window.__requests++;
+      window.__lastInit = a[1];
+      window.__lastMode = a[0];
+      if (slowStart) await new Promise((r) => setTimeout(r, slowStart)); // a headset takes a moment to start VR
+      // The first `failStarts` requests are refused, as a browser does when the tap did not count for this page.
+      if (window.__requests <= failStarts) throw new DOMException('The request needs a tap on this page.', 'SecurityError');
+      const session = await orig(...a);
+      Object.defineProperty(session, 'isSystemKeyboardSupported', { get: () => true });
+      return session;
+    };
+  }, iwerSource, slowStart, failStarts);
+  if (inject) await page.evaluateOnNewDocument(inject, injectArg);
+  return { browser, page, errors };
+}
+
+/**
+ * Loads the room and waits until it says it is ready. Returns false if it never does.
+ * Unless the query names another one (?kb=...), the keyboard's helper frame comes from this bridge under its
+ * other name: another site than the page's, as GitHub Pages is on the headset.
+ */
+export async function loadRoom(page, query = '', timeout = 30000) {
+  const params = new URLSearchParams(query);
+  if (!params.has('kb')) params.set('kb', FRAME + '/kb.html');
+  await page.goto(`${PAGE}/?${params}`, { waitUntil: 'load' });
+  try { await page.waitForFunction(() => window.room && window.room.ready === true, { timeout }); return true; }
+  catch { return false; }
+}
+
+/** The helper frame (kb.html), once it has said hello and its Enter buttons can be pressed. */
+export async function keyboardFrame(page, timeout = 8000) {
+  await page.waitForFunction(() => window.room && window.room._test.frame.ready, { timeout });
+  const frame = page.frames().find((f) => f !== page.mainFrame() && f.url().includes('kb.html'));
+  await frame.waitForFunction(() => !document.getElementById('vr').disabled, { timeout });
+  return frame;
+}
+
+/** Enters VR with a real tap on the helper frame's button, as on the headset. Returns the frame. */
+export async function enterVR(page) {
+  const frame = await keyboardFrame(page);
+  await frame.click('#vr');
+  await page.waitForFunction(() => window.room.mode === 'vr', { timeout: 5000 }).catch(() => {});
+  check('the room is in VR', (await page.evaluate(() => window.room.mode)) === 'vr');
+  await sleep(700); // a few frames, until the controllers are there
+  return frame;
+}
+
+/** The emulated controllers of a page: set(hand, button, 0 or 1), press(hand, button), stick(hand, x, y). */
+export function controllers(page) {
+  const set = (hand, id, value) => page.evaluate((hand, id, value) => { window.__dev.controllers[hand].updateButtonValue(id, value); }, hand, id, value);
+  const press = async (hand, id, hold = 250) => { await set(hand, id, 1); await sleep(hold); await set(hand, id, 0); await sleep(250); };
+  const stick = (hand, x, y) => page.evaluate((hand, x, y) => { window.__dev.controllers[hand].updateAxes('thumbstick', x, y); }, hand, x, y);
+  return { set, press, stick };
+}
+
+/** The conversation as "author: text | author: text". A long text fills several rows of the panel; here it is one again. */
+export const chatText = (page) => page.evaluate(() => window.room.chat.entries.reduce((all, e) => all + (e.cont ? ' ' + e.text : (all ? ' | ' : '') + e.author + ': ' + e.text), ''));
+
+/** A sound file for Chrome's stand-in microphone: bursts of a voice-like tone, 0.2 s on and 0.2 s off. */
+export function voiceFile() {
+  const rate = 48000, seconds = 2, n = rate * seconds;
+  const data = Buffer.alloc(n * 2);
+  for (let i = 0; i < n; i++) {
+    const t = i / rate;
+    const on = Math.floor(t / 0.2) % 2 === 0;
+    const v = on ? 0.2 * (Math.sin(2 * Math.PI * 220 * t) + Math.sin(2 * Math.PI * 440 * t) + Math.sin(2 * Math.PI * 660 * t)) : 0;
+    data.writeInt16LE(Math.round(Math.max(-1, Math.min(1, v)) * 32767), i * 2);
+  }
+  const head = Buffer.alloc(44);
+  head.write('RIFF', 0); head.writeUInt32LE(36 + data.length, 4); head.write('WAVE', 8);
+  head.write('fmt ', 12); head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(rate, 24); head.writeUInt32LE(rate * 2, 28); head.writeUInt16LE(2, 32); head.writeUInt16LE(16, 34);
+  head.write('data', 36); head.writeUInt32LE(data.length, 40);
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'room-mic-')), 'voice.wav');
+  fs.writeFileSync(file, Buffer.concat([head, data]));
+  return file;
+}
+
+/** The colour [r, g, b] of one point of what the page shows; x and y run from 0 to 1 across the window. */
+export async function pixel(page, x, y) {
+  const shot = await page.screenshot({ encoding: 'base64' });
+  return page.evaluate(async (b64, x, y) => {
+    const img = new Image();
+    img.src = 'data:image/png;base64,' + b64;
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = img.width; c.height = img.height;
+    const g = c.getContext('2d');
+    g.drawImage(img, 0, 0);
+    const d = g.getImageData(Math.min(img.width - 1, Math.floor(x * img.width)), Math.min(img.height - 1, Math.floor(y * img.height)), 1, 1).data;
+    return [d[0], d[1], d[2]];
+  }, shot, x, y);
+}
+
+/** The brightest point (0 to 255) inside a box of the page, given in CSS pixels: text on a dark panel shows up here. */
+export async function brightest(page, box) {
+  const shot = await page.screenshot({ encoding: 'base64' });
+  return page.evaluate(async (b64, box) => {
+    const img = new Image();
+    img.src = 'data:image/png;base64,' + b64;
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = img.width; c.height = img.height;
+    const g = c.getContext('2d');
+    g.drawImage(img, 0, 0);
+    const x = Math.max(0, Math.floor(box.x)), y = Math.max(0, Math.floor(box.y));
+    const w = Math.max(1, Math.min(img.width - x, Math.ceil(box.w))), h = Math.max(1, Math.min(img.height - y, Math.ceil(box.h)));
+    const d = g.getImageData(x, y, w, h).data;
+    let most = 0;
+    for (let i = 0; i < d.length; i += 4) most = Math.max(most, (d[i] + d[i + 1] + d[i + 2]) / 3);
+    return Math.round(most);
+  }, shot, box);
+}
+
+/**
+ * Runs the modes named on the command line (all of them when none is named) against the bridge, then reports.
+ * `modes` maps a name to a function that returns the browser it opened, if any, for closing.
+ */
+export async function runModes(title, modes) {
+  const asked = process.argv.slice(2);
+  const list = asked.length ? asked : Object.keys(modes);
+  const unknown = list.filter((m) => !modes[m]);
+  if (unknown.length) { console.error('Unknown mode: ' + unknown.join(', ') + '. Modes: ' + Object.keys(modes).join(', ')); process.exit(2); }
+  try { await startBridge(); } catch (e) { console.error('FAILED: ' + (e.message || e)); process.exit(2); }
+  for (const mode of list) {
+    console.log(title + ' emulator test: ' + mode);
+    let browser = null;
+    try { browser = await modes[mode](); }
+    catch (e) { check(mode + ': the test ran to its end', false, e.stack || String(e)); }
+    if (browser) await browser.close().catch(() => {});
+  }
+  await finish();
+}
+
+export async function finish() {
+  stopBridge();
+  const bad = failed();
+  console.log(bad.length ? `\nFAILED: ${bad.length} check(s): ${bad.join('; ')}` : '\nPASS');
+  process.exit(bad.length ? 1 : 0);
+}

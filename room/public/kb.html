@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude room: Enter buttons and keyboard box</title>
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; color: #e8e8f0; font: 15px/1.4 system-ui, sans-serif; overflow: hidden; }
+  body { display: flex; gap: 8px; align-items: center; }
+  button { background: #1e2340; color: #e8e8f0; border: 1px solid #3a4270; border-radius: 8px; padding: 8px 12px; font: inherit; cursor: pointer; white-space: nowrap; }
+  button:disabled { opacity: .5; cursor: default; }
+  /* The box the Quest keyboard types into. Outside VR it is hidden and out of reach. While a VR session runs it is a
+     plain visible text box, like the box in the headset test that worked; nobody looks at this page then. */
+  #t { position: absolute; left: 0; bottom: 0; width: 60px; height: 16px; opacity: 0; border: 0; padding: 0; font-size: 16px; pointer-events: none; }
+</style>
+</head>
+<body>
+<!-- Embedded as a frame by the room page (web/index.html), which is served from another site: the bridge on your own
+     computer. Quest Browser 158 does not count a page as focused while its VR session runs, and it throws away what
+     the Quest keyboard types into a page that is not focused. A frame that runs in a process of its own is exempt,
+     and a frame from another site gets one. But only a box in the room page itself brings the keyboard up. So the
+     room opens the keyboard with its own box and then asks the box in this frame to take the focus: from then on
+     the typing arrives here (measured on a Quest 3, see web/kbtest3.html).
+     The Enter buttons live here too, so this frame has seen a tap before it is asked to take the focus.
+     This page talks only to the page that embeds it: it reports clicks on the two buttons and what is typed into the box. -->
+<button id="vr" disabled>Enter VR</button>
+<button id="ar" disabled>Enter passthrough</button>
+<input id="t" type="text" autocomplete="off" tabindex="-1" aria-label="Quest keyboard text">
+<script>
+'use strict';
+const VERSION = 2; // the room reports this, so a headset log shows which copy of this page was really used
+const box = document.getElementById('t'), vr = document.getElementById('vr'), ar = document.getElementById('ar');
+const up = (m) => { if (parent !== window) parent.postMessage(Object.assign({ k: 'roomkb' }, m), '*'); };
+const clicked = () => !!(navigator.userActivation && navigator.userActivation.hasBeenActive);
+// What the browser says about this frame's own page, for the room's report line.
+const state = () => ({ pf: document.hasFocus(), vis: document.visibilityState });
+
+vr.onclick = () => up({ ev: 'enter', kind: 'vr' });
+ar.onclick = () => up({ ev: 'enter', kind: 'ar' });
+
+// The Quest keyboard rewrites the whole word at every key: it empties the box and fills it again right away. One
+// report a moment later carries the result, so the room never shows the empty moment in between.
+let last = '', waiting = 0;
+const showBox = (on) => { box.style.opacity = on ? '1' : '0'; box.style.pointerEvents = on ? 'auto' : 'none'; box.tabIndex = on ? 0 : -1; };
+const report = () => { waiting = 0; last = box.value; up({ ev: 'text', value: box.value }); };
+for (const type of ['input', 'change', 'compositionend']) box.addEventListener(type, () => { if (!waiting) waiting = setTimeout(report, 30); });
+box.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' || e.keyCode === 13) { e.preventDefault(); if (box.value) up({ ev: 'done', value: box.value }); }
+  else up({ ev: 'key', code: e.keyCode === 229 ? 229 : 0 }); // 229 is an empty key press; which key it was is never reported
+});
+box.addEventListener('blur', () => up({ ev: 'blur', value: box.value }));
+// Some Quest versions may change the box without firing input events, so also look at it directly.
+setInterval(() => { if (box.value !== last && !waiting) report(); }, 100);
+
+addEventListener('message', (e) => {
+  const m = e.data;
+  if (e.source !== parent || !m || m.k !== 'roomkb') return;
+  if (m.cmd === 'buttons') { vr.disabled = !m.vr; ar.disabled = !m.ar; }
+  else if (m.cmd === 'vr') {
+    // A VR session starts or ends. The focus leaves the button that was tapped, as in the headset test.
+    showBox(!!m.on);
+    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+  }
+  else if (m.cmd === 'open') {
+    // The keyboard is up and the room hands the typing over. It starts empty. Dropping focus first makes sure
+    // focus() counts as a fresh request.
+    clearTimeout(waiting); waiting = 0;
+    showBox(true);
+    box.value = ''; last = ''; box.blur(); box.focus();
+    up(Object.assign({ ev: 'opened', v: VERSION, focused: document.activeElement === box, clicked: clicked() }, state()));
+  }
+  else if (m.cmd === 'close') {
+    // Answer with what the box holds now. Whatever text report is still waiting is older than this answer,
+    // so once the room has it, it knows it has the whole text.
+    box.blur(); clearTimeout(waiting); waiting = 0;
+    last = box.value; up(Object.assign({ ev: 'closed', value: box.value }, state()));
+  }
+  else if (m.cmd === 'ping') up(Object.assign({ ev: 'pong' }, state()));
+  else if (m.cmd === 'stall') {
+    // The room blocks itself for a moment. If this frame keeps ticking meanwhile, it runs in another process.
+    let prev = performance.now(), maxGap = 0;
+    const end = prev + 1500;
+    const id = setInterval(() => {
+      const now = performance.now(); maxGap = Math.max(maxGap, now - prev); prev = now;
+      if (now >= end) { clearInterval(id); up({ ev: 'stall', maxGap }); }
+    }, 5);
+    up({ ev: 'stall-started' });
+  }
+});
+up({ ev: 'hello', v: VERSION, clicked: clicked(), w: Math.ceil(ar.getBoundingClientRect().right) });
+</script>
+</body>
+</html>
