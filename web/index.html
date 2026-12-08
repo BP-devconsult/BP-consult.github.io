@@ -11,6 +11,7 @@
   #ui { position: fixed; top: 12px; left: 12px; right: 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; z-index: 2; }
   #ui button, #ui select { background: #1e2340; color: #e8e8f0; border: 1px solid #3a4270; border-radius: 8px; padding: 8px 12px; font: inherit; cursor: pointer; }
   #ui button:disabled { opacity: .5; cursor: default; }
+  #mic { touch-action: none; user-select: none; -webkit-user-select: none; } /* held, not clicked: a long touch must stay a touch */
   #kbframe { border: 0; width: 262px; height: 40px; flex: none; } /* Enter buttons and the Quest keyboard's text box (kb.html) */
   #status { margin-left: auto; opacity: .8; }
   #link { position: fixed; left: 12px; bottom: 12px; width: min(460px, calc(100% - 24px)); z-index: 2; }
@@ -21,8 +22,8 @@
   #log div { padding: 4px 0; }
   [hidden] { display: none !important; }
 </style>
-  <script type="module" crossorigin src="./assets/index-DJm5b1eH.js"></script>
-  <link rel="modulepreload" crossorigin href="./assets/light-system-CFe5LAma.js">
+  <script type="module" crossorigin src="./assets/index-FP0m3ZEJ.js"></script>
+  <link rel="modulepreload" crossorigin href="./assets/light-system-DX1pvamy.js">
 </head>
 <body>
 <div id="scene-container"></div>
@@ -31,7 +32,7 @@
   <button id="enterAR" disabled>Enter passthrough</button>
   <select id="space" aria-label="Space"></select>
   <button id="floor">Floor: on</button>
-  <button id="mic">Test mic</button>
+  <button id="mic">Hold to talk</button>
   <span id="status">Loading…</span>
 </div>
 <div id="link">
