@@ -1,17 +1,18 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
 <title>Claude room</title>
 <style>
   html, body { margin: 0; height: 100%; background: #0d1020; color: #e8e8f0; font: 15px/1.4 system-ui, sans-serif; overflow: hidden; }
+  #scene-container { position: fixed; inset: 0; }
   #ui { position: fixed; top: 12px; left: 12px; right: 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; z-index: 2; }
   #ui button, #ui select { background: #1e2340; color: #e8e8f0; border: 1px solid #3a4270; border-radius: 8px; padding: 8px 12px; font: inherit; cursor: pointer; }
   #ui button:disabled { opacity: .5; cursor: default; }
   #kbframe { border: 0; width: 262px; height: 40px; flex: none; } /* Enter buttons and the Quest keyboard's text box (kb.html) */
   #status { margin-left: auto; opacity: .8; }
-  canvas { display: block; }
   #link { position: fixed; left: 12px; bottom: 12px; width: min(460px, calc(100% - 24px)); z-index: 2; }
   #link form { display: flex; gap: 8px; margin-top: 8px; }
   #link input { flex: 1; background: #12162e; color: #e8e8f0; border: 1px solid #3a4270; border-radius: 8px; padding: 8px 10px; font: inherit; }
@@ -20,24 +21,15 @@
   #log div { padding: 4px 0; }
   [hidden] { display: none !important; }
 </style>
-<script type="importmap">
-{ "imports": {
-  "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
-  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
-} }
-</script>
+  <script type="module" crossorigin src="./assets/index-DJm5b1eH.js"></script>
+  <link rel="modulepreload" crossorigin href="./assets/light-system-CFe5LAma.js">
 </head>
 <body>
+<div id="scene-container"></div>
 <div id="ui">
   <button id="enterVR" disabled>Enter VR</button>
   <button id="enterAR" disabled>Enter passthrough</button>
-  <select id="space" aria-label="Space">
-    <option value="dusk">Dusk gradient</option>
-    <option value="dawn">Dawn gradient</option>
-    <option value="ocean">Ocean gradient</option>
-    <option value="white">White</option>
-    <option value="night">Night</option>
-  </select>
+  <select id="space" aria-label="Space"></select>
   <button id="floor">Floor: on</button>
   <button id="mic">Test mic</button>
   <span id="status">Loading…</span>
@@ -47,7 +39,5 @@
   <form id="pair" hidden><input id="code" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="Pairing code" aria-label="Pairing code"><button>Pair</button></form>
   <form id="chat" hidden><input id="msg" autocomplete="off" placeholder="Type a message" aria-label="Message"><button>Send</button></form>
 </div>
-<script type="module" src="./room.js"></script>
-<script type="module" src="./link.js"></script>
 </body>
 </html>
