@@ -2,9 +2,9 @@
 // Build first (npm run build), then:
 //   node test/emulator/page.mjs [mode ...]      (no mode: all of them)
 // Modes:
-//   toolbar  the space picker, the Floor button and the Test mic button work, and they keep showing the room as it
-//            is when the space, the floor or the mic test is changed from elsewhere: the controller buttons in VR,
-//            the bridge, or room.* calls
+//   toolbar  the space picker and the Floor button work, and they keep showing the room as it is when the space or
+//            the floor is changed from elsewhere: the controller buttons in VR, the bridge, or room.* calls; the
+//            Hold to talk button says why it does nothing while no bridge can hear (voice.mjs has it at work)
 //   demo     the page as GitHub Pages serves it: in the repo's folder there, from the same site as the keyboard's
 //            helper frame, and with no bridge. No connection is tried, there is no frame, the page shows its own
 //            Enter buttons, and what is typed is shown as not sent
@@ -16,7 +16,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { openBrowser, loadRoom, enterVR, controllers, voiceFile, chatText, runModes, startBridge, check, sleep, PAGE, repoRoot } from './harness.mjs';
+import { openBrowser, loadRoom, enterVR, controllers, chatText, runModes, startBridge, check, sleep, PAGE, repoRoot } from './harness.mjs';
 import { KB_PAGES } from '../../src/keyboard/frame.js';
 
 const webDir = path.join(repoRoot, 'web');
@@ -112,7 +112,7 @@ function socketFrame(first, text, claims = Buffer.byteLength(text)) {
 
 const modes = {
   async toolbar() {
-    const { browser, page, errors } = await openBrowser({ media: voiceFile(), inject: watchSockets });
+    const { browser, page, errors } = await openBrowser({ inject: watchSockets });
     check('the room reports ready', await loadRoom(page));
     const bar = () => page.evaluate(() => ({
       space: document.getElementById('space').value,
@@ -121,12 +121,11 @@ const modes = {
       status: document.getElementById('status').textContent,
     }));
     const room = () => page.evaluate(() => ({ space: window.room.space, floor: window.room.floor, mic: window.room._test.mic.on }));
-    const micShows = (label) => page.waitForFunction((label) => document.getElementById('mic').textContent === label, { timeout: 8000 }, label).catch(() => {});
 
     const options = (await page.evaluate(() => [...document.getElementById('space').options].map((o) => o.value + '=' + o.textContent))).join(', ');
     check('the picker lists the five spaces under their phase 1 names', options === 'dusk=Dusk gradient, dawn=Dawn gradient, ocean=Ocean gradient, white=White, night=Night', options);
     let now = await bar();
-    check('at the start the toolbar shows the dusk space, the floor on and the mic test off', now.space === 'dusk' && now.floor === 'Floor: on' && now.mic === 'Test mic', JSON.stringify(now));
+    check('at the start the toolbar shows the dusk space, the floor on and the talk button', now.space === 'dusk' && now.floor === 'Floor: on' && now.mic === 'Hold to talk', JSON.stringify(now));
 
     // ---- the space picker ----
     await page.select('#space', 'ocean');
@@ -154,39 +153,23 @@ const modes = {
     await page.evaluate(() => window.room.setFloor(true));
     check('and so does a floor switched on', (await bar()).floor === 'Floor: on', (await bar()).floor);
 
-    // ---- the Test mic button, with no session running ----
-    await page.click('#mic');
-    await micShows('Stop mic');
+    // ---- the Hold to talk button, with no bridge that can hear (this page is not paired) ----
+    const button = await (await page.$('#mic')).boundingBox();
+    await page.mouse.move(button.x + button.width / 2, button.y + button.height / 2);
+    await page.mouse.down();
+    await sleep(600);
+    await page.mouse.up();
+    await sleep(300);
     now = await bar();
-    check('Test mic starts the mic test: the button turns into Stop mic and the status says so', now.mic === 'Stop mic' && now.status === 'Mic on: talk and watch the orb' && (await room()).mic === true, JSON.stringify(now));
-    // The size of the orb's ball, looked at every 20 ms for a while: the largest and the smallest.
-    const sizes = await page.evaluate(() => new Promise((resolve) => {
-      const core = window.room._test.orb.core();
-      let most = 0, least = 9;
-      const timer = setInterval(() => { most = Math.max(most, core.scale.x); least = Math.min(least, core.scale.x); }, 20);
-      setTimeout(() => { clearInterval(timer); resolve({ most, least }); }, 3000);
-    }));
-    check('on the flat page the orb pulses with the microphone too', sizes.most > 1.2 && sizes.least < 1.1, JSON.stringify(sizes));
-    await page.click('#mic');
-    await micShows('Test mic');
-    now = await bar();
-    check('Stop mic ends it', now.mic === 'Test mic' && now.status === 'Mic off' && (await room()).mic === false, JSON.stringify(now));
-    await page.evaluate(() => window.room.toggleMic());
-    check('a mic test started from elsewhere shows on the button', (await bar()).mic === 'Stop mic', (await bar()).mic);
-    await page.evaluate(() => window.room.toggleMic());
-    check('and so does its end', (await bar()).mic === 'Test mic', (await bar()).mic);
+    const said = await chatText(page);
+    check('held with no bridge that can hear, the talk button says why nothing happens', said.includes('Room: Voice is not set up: The room is not connected to a bridge that can hear.'), said);
+    check('and stays as it was, with the microphone closed', now.mic === 'Hold to talk' && (await room()).mic === false, JSON.stringify(now));
 
     // ---- in VR the controller buttons change the same things ----
     await enterVR(page);
     const { press } = controllers(page);
     await press('right', 'b-button');
     check('in VR, B switches to the next space and the picker follows', (await room()).space === 'night' && (await bar()).space === 'night', (await room()).space + ' / ' + (await bar()).space);
-    await press('right', 'a-button');
-    await micShows('Stop mic');
-    check('A starts the mic test and the button follows', (await room()).mic === true && (await bar()).mic === 'Stop mic', JSON.stringify(await bar()));
-    await press('left', 'x-button');
-    await micShows('Test mic');
-    check('X stops it and the button follows', (await room()).mic === false && (await bar()).mic === 'Test mic', JSON.stringify(await bar()));
     check('no page errors', errors.length === 0, errors.slice(0, 5).join(' | '));
     return browser;
   },

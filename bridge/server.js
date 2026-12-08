@@ -1,6 +1,6 @@
-// Claude room bridge, phase 1: serves the room page, pairs a headset with a one-time code,
-// and answers over a WebSocket. Runs the same on Windows and Linux (Node 20+).
-// Secrets never go in this repo: local settings live in config.json, which git ignores.
+// Claude room bridge: serves the room page, pairs a headset with a one-time code, and answers over a WebSocket,
+// in text and, when the speech engine is set up, aloud (voice.js, speech/). Runs the same on Windows and Linux
+// (Node 20+). Secrets never go in this repo: local settings live in config.json, which git ignores.
 import http from 'node:http';
 import https from 'node:https';
 import fs from 'node:fs';
@@ -8,13 +8,16 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
+import { createSpeech, resolveEngine } from './speech/index.js';
+import { createVoiceSession } from './voice.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const webRoot = path.resolve(here, '..', 'web');
 
 const defaults = { port: 8787, host: '127.0.0.1', tokenHours: 12, publicHost: '', allowedOrigins: [], maxBadCodes: 5, lockSeconds: 60,
   lanPort: 0, lanCert: '', lanKey: '' }; // lanPort > 0: also serve https on the home network (see README)
-const cfgPath = path.join(here, 'config.json');
+// BRIDGE_CONFIG names another settings file: the tests start a bridge of their own with it.
+const cfgPath = process.env.BRIDGE_CONFIG || path.join(here, 'config.json');
 const config = { ...defaults, ...(fs.existsSync(cfgPath) ? JSON.parse(fs.readFileSync(cfgPath, 'utf8')) : {}) };
 
 // ---------- pairing ----------
@@ -132,15 +135,31 @@ if (config.lanPort > 0) {
   lan.listen(config.lanPort, '0.0.0.0', () => console.log(`Home network: https://<this computer's Wi-Fi address>:${config.lanPort}/`));
 }
 
+// ---------- voice ----------
+// One speech engine for the whole bridge (a process of its own, see speech/index.js). Every paired room is told
+// what it can do, and again whenever that changes: while it loads, when it stops, when it is back.
+const voiceRooms = new Set(); // one (state) => void for each paired room
+const speechChoice = resolveEngine(config.speech, path.join(here, 'models'));
+const speech = createSpeech({ ...speechChoice, log: (line) => console.log(line), onState: (state) => { for (const tell of voiceRooms) tell(state); } });
+
 wss.on('connection', (ws) => {
   let authed = false;
   const send = (m) => ws.readyState === 1 && ws.send(JSON.stringify(m));
+  const tellVoice = (state) => send({ type: 'voice', ...state });
+  // The echo of phase 1, now also aloud. Phase 3 hands the text to a Claude agent instead.
+  const answer = (text) => {
+    const reply = `I heard: ${text.slice(0, 500)}`;
+    send({ type: 'say', agent: 'bridge', text: reply });
+    voice.say('bridge', reply);
+  };
+  const voice = createVoiceSession({ send, sendBinary: (data) => ws.readyState === 1 && ws.send(data), speech, onHeard: answer });
   const authTimer = setTimeout(() => { if (!authed) ws.close(4001, 'auth timeout'); }, 30_000);
 
   // A broken frame or a message over the size limit ends that one connection (the socket library closes it).
   // Without this listener the error would stop the whole bridge.
   ws.on('error', () => {});
-  ws.on('message', (raw) => {
+  ws.on('message', (raw, isBinary) => {
+    if (isBinary) { if (authed) voice.binary(raw); return; } // sound. From a room that has not paired it is nobody's.
     let m; try { m = JSON.parse(raw); } catch { return; }
     if (m === null || typeof m !== 'object') return; // "null", a number, a bare text: not a message
     if (!authed) {
@@ -156,22 +175,25 @@ wss.on('connection', (ws) => {
         send({ type: 'auth_failed' }); return ws.close(4003, 'auth failed');
       }
       clearTimeout(authTimer);
-      send({ type: 'ready', bridge: 'phase1', platform: process.platform });
+      send({ type: 'ready', bridge: 'phase2b', platform: process.platform });
+      voiceRooms.add(tellVoice);
+      tellVoice(speech.state());
       send({ type: 'show_text', title: 'Connected', body: `The bridge on your ${process.platform === 'win32' ? 'Windows PC' : 'Linux machine'} is connected. Type a message to test it.` });
       return;
     }
+    if (voice.message(m)) return; // talking, or stopping the voice
     if (m.type === 'chat' && typeof m.text === 'string') {
-      // Phase 1 echo. Phase 3 hands this to a Claude agent.
-      send({ type: 'say', agent: 'bridge', text: `I heard: ${m.text.slice(0, 500)}` });
+      answer(m.text);
     } else if (m.type === 'ping') {
       send({ type: 'pong', t: m.t });
     }
   });
-  ws.on('close', () => clearTimeout(authTimer));
+  ws.on('close', () => { clearTimeout(authTimer); voiceRooms.delete(tellVoice); voice.close(); });
 });
 
 server.listen(config.port, config.host, () => {
-  console.log(`Claude room bridge on http://${config.host}:${config.port}  (serving ${webRoot})`);
-  console.log('Publish it to your tailnet with:  tailscale serve --bg ' + config.port);
+  const { port } = server.address(); // the port it really got: "port": 0 in the config means any free one
+  console.log(`Claude room bridge on http://${config.host}:${port}  (serving ${webRoot})`);
+  console.log('Publish it to your tailnet with:  tailscale serve --bg ' + port);
   newPairCode();
 });

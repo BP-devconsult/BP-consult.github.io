@@ -1,34 +1,38 @@
-// Emulator tests for the controller buttons and the mic test in the built room. Build first (npm run build), then:
+// Emulator tests for the controller buttons in the built room. Build first (npm run build), then:
 //   node test/emulator/controls.mjs [mode ...]      (no mode: all of them)
 // Modes:
 //   buttons     B and Y switch to the next space, once per press; the other buttons and the sticks change nothing,
 //               and no stick moves or turns the person
 //   scroll      the right thumbstick scrolls the chat, one entry per push
-//   mic         A starts the mic test and the orb pulses with the sound of the microphone (Chrome plays a sound
-//               file as the microphone here); X stops it; room.toggleMic() does the same
-//   micrefused  a browser that does not give the microphone: the page and the panel say so
+//   novoice     a bridge without a voice (this run's bridge has it switched off): A or X held says why nothing
+//               happens, the microphone is not even asked for, and a typed message is still answered in writing
+//               (voice.mjs has the talk button at work, with a bridge that can hear and speak)
 //   stale       the session ends in the very frame in which B went down: afterwards nothing keeps switching
 //   grab        the panel is dragged by the grab bar under it (trigger held on the bar), turns with the controller
 //               but stays upright, and stays where it is let go; the orb is dragged the same way; a trigger held
 //               on the message bar or on the orb's halo drags nothing
 //   hands       with tracked hands instead of controllers: pointing and pinching drags the panel and the orb
-import { openBrowser, loadRoom, enterVR, controllers, voiceFile, chatText, runModes, check, pixel, sleep } from './harness.mjs';
+import { openBrowser, loadRoom, enterVR, pair, controllers, voiceFile, chatText, runModes, check, pixel, sleep } from './harness.mjs';
 
 const near = (a, b, tol = 1e-4) => Array.isArray(a) && a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= tol);
 
-/** Runs in the page before its own code: counts the audio contexts the page makes. */
-function countAudio() {
-  if (window.top !== window || !window.AudioContext) return;
-  window.__audio = [];
-  const Real = window.AudioContext;
-  window.AudioContext = class extends Real { constructor(...a) { super(...a); window.__audio.push(this); } };
+/** Runs in the page before its own code: counts how often the page asks for the microphone. */
+function countAsks() {
+  if (window.top !== window || !navigator.mediaDevices) return;
+  window.__asks = 0;
+  const ask = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+  navigator.mediaDevices.getUserMedia = (...a) => { window.__asks++; return ask(...a); };
 }
 
-/** Opens the room and enters VR with a real tap on the helper frame's button, as on the headset. */
-async function enterRoom(options = {}) {
+/**
+ * Opens the room and enters VR with a real tap on the helper frame's button, as on the headset.
+ * options.paired: pair the page with the bridge first.
+ */
+async function enterRoom({ paired = false, ...options } = {}) {
   const opened = await openBrowser(options);
   const { page } = opened;
   check('the room reports ready', await loadRoom(page));
+  if (paired) check('the page is paired with the bridge', await pair(page));
   const frame = await enterVR(page);
   return { ...opened, frame, ...controllers(page), chat: () => chatText(page) };
 }
@@ -71,7 +75,7 @@ const modes = {
     await stick('right', 0, 0); await sleep(300);
     check('grips, stick clicks and the left trigger change nothing', (await space()) === 'dusk' && (await chat()) === talk, (await space()) + ' / ' + (await chat()));
     check('no stick moves or turns the person: the room has no walking', near(await where(), start, 1e-6), JSON.stringify(await where()));
-    check('the mic test is still off', (await page.evaluate(() => window.room._test.mic.on)) === false);
+    check('and none of it opens the microphone', (await page.evaluate(() => window.room._test.mic.on)) === false);
     check('no page errors', errors.length === 0, errors.slice(0, 5).join(' | '));
     return browser;
   },
@@ -113,59 +117,37 @@ const modes = {
     return browser;
   },
 
-  async mic() {
-    const { browser, page, errors, press, chat } = await enterRoom({ media: voiceFile(), inject: countAudio });
-    const audio = () => page.evaluate(() => (window.__audio || []).map((a) => a.state).join(','));
-    check('after the tap on Enter VR the page\'s audio context runs (the SDK makes and wakes it)', (await audio()) === 'running', await audio());
-    // The size of the orb's ball, looked at every 20 ms for a while: the largest and the smallest.
-    const orbSizes = (ms) => page.evaluate((ms) => new Promise((resolve) => {
-      const core = window.room._test.orb.core();
-      let most = 0, least = 9;
-      const timer = setInterval(() => { most = Math.max(most, core.scale.x); least = Math.min(least, core.scale.x); }, 20);
-      setTimeout(() => { clearInterval(timer); resolve({ most, least }); }, ms);
-    }), ms);
-    const quiet = await orbSizes(800);
-    check('before the mic test the orb keeps its size', quiet.most < 1.1, JSON.stringify(quiet));
-    check('room.toggleMic is there for the page and the bridge', (await page.evaluate(() => typeof window.room.toggleMic)) === 'function');
+  async novoice() {
+    // Chrome would give its stand-in microphone here without a question: the room must not even ask for it.
+    const { browser, page, errors, press, chat } = await enterRoom({ paired: true, media: voiceFile(), inject: countAsks });
+    const WHY = 'Room: Voice is not set up: Voice is switched off in the bridge\'s config.json.';
+    const look = () => page.evaluate(() => ({
+      voice: window.room._test.link.voice, talk: window.room.talk.state, mic: window.room._test.mic.on, asks: window.__asks,
+      panel: window.room._test.panel.statusText(), orb: window.room._test.orb.showing, speaking: window.room._test.player.speaking,
+      status: document.getElementById('status').textContent, button: document.getElementById('mic').textContent,
+    }));
+    const told = async () => (await chat()).split(WHY).length - 1;
+    await page.waitForFunction(() => window.room._test.link.voice.problem !== '', { timeout: 5000 }).catch(() => {});
+    const before = await look();
+    check('the bridge says that it can neither hear nor speak, and why', before.voice.hear === false && before.voice.speak === false && before.voice.problem === WHY.slice('Room: Voice is not set up: '.length), JSON.stringify(before.voice));
+    check('nothing is said about it before the button is pressed', (await told()) === 0, await chat());
 
-    await press('right', 'a-button');
-    await page.waitForFunction(() => window.room._test.mic.on, { timeout: 5000 }).catch(() => {});
-    check('A switches the mic test on', (await page.evaluate(() => window.room._test.mic.on)) === true);
-    check('the panel says so', (await chat()).includes('Room: Mic on: Talk and watch the orb pulse. Press A or X again to stop.'), await chat());
-    check('and so does the page', (await page.evaluate(() => document.getElementById('status').textContent)) === 'Mic on: talk and watch the orb');
-    const loud = await orbSizes(3000);
-    check('the orb grows with the sound of the microphone', loud.most > 1.2, JSON.stringify(loud));
-    check('and shrinks again in the pauses', loud.least < 1.1, JSON.stringify(loud));
-    check('the mic test listens through that same audio context: no second one', (await audio()) === 'running', await audio());
+    await press('right', 'a-button', 600);
+    check('A held says why nothing happens', (await told()) === 1, await chat());
+    let now = await look();
+    check('and nothing else changes: nothing listens, and the panel, the orb and the page stay as they were', JSON.stringify({ ...now, asks: 0 }) === JSON.stringify({ ...before, asks: 0 }) && now.talk === 'idle' && now.orb === 'idle' && now.panel === 'Connected' && now.button === 'Hold to talk', JSON.stringify(now));
+    check('the microphone is not even asked for', now.asks === 0 && now.mic === false, JSON.stringify(now));
+    await press('left', 'x-button', 600);
+    check('X on the left controller says the same', (await told()) === 2, await chat());
 
-    await press('left', 'x-button');
-    await page.waitForFunction(() => !window.room._test.mic.on, { timeout: 3000 }).catch(() => {});
-    check('X on the left controller switches it off', (await page.evaluate(() => window.room._test.mic.on)) === false);
-    check('the panel says how to start it again', (await chat()).includes('Room: Mic off: Press A or X to test it again.'), await chat());
-    await sleep(300);
-    const after = await orbSizes(800);
-    check('with the mic test off the orb keeps its size again', after.most < 1.1, JSON.stringify(after));
-
-    const viaApi = await page.evaluate(async () => { const on = await window.room.toggleMic(); const off = await window.room.toggleMic(); return [on, off]; });
-    check('room.toggleMic() switches it on and off as well', viaApi[0] === true && viaApi[1] === false, JSON.stringify(viaApi));
-    check('no page errors', errors.length === 0, errors.slice(0, 5).join(' | '));
-    return browser;
-  },
-
-  async micrefused() {
-    // No stand-in microphone here: this Chrome has none to give.
-    const { browser, page, press, chat } = await enterRoom();
-    await press('right', 'a-button');
-    await page.waitForFunction(() => window.room.chat.entries.some((e) => e.text.startsWith('Mic problem')), { timeout: 8000 }).catch(() => {});
+    await page.evaluate(() => window.room._test.deliver('still there?'));
+    await page.waitForFunction(() => window.room.chat.entries.some((e) => e.author === 'bridge'), { timeout: 5000 }).catch(() => {});
+    await sleep(800);
     const talk = await chat();
-    const status = await page.evaluate(() => document.getElementById('status').textContent);
-    check('the panel says that the browser did not give the microphone', talk.includes('Room: Mic problem: The browser did not give microphone access: '), talk);
-    check('and the page says so too', status.startsWith('Mic failed: ') && status.length > 'Mic failed: '.length, status);
-    check('the mic test is off', (await page.evaluate(() => window.room._test.mic.on)) === false);
-    await press('right', 'a-button');
-    await sleep(1500);
-    const again = (await chat()).split('Mic problem').length - 1;
-    check('a second press asks again and reports again', again === 2, await chat());
+    now = await look();
+    check('a typed message is still answered in writing', talk.includes('You: still there?') && talk.includes('bridge: I heard: still there?'), talk);
+    check('and nothing is spoken', now.speaking === false && now.orb === 'idle' && now.asks === 0, JSON.stringify(now));
+    check('no page errors', errors.length === 0, errors.slice(0, 5).join(' | '));
     return browser;
   },
 
@@ -386,4 +368,5 @@ const modes = {
   },
 };
 
-await runModes('controls', modes);
+// This run's bridge has its voice switched off, which is what the novoice mode is about. The other modes need none.
+await runModes('controls', modes, { config: { speech: { engine: 'none' } } });

@@ -1,4 +1,5 @@
 // The flat page around the room: what you see in the browser window before you enter VR.
+import { TALK_STATUS } from './voice/talk.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -8,18 +9,21 @@ const $ = (id) => document.getElementById(id);
  *   onEnter(kind)   an Enter button was pressed ('vr' or 'ar')
  *   onSpace(name)   a space was picked
  *   onFloor()       the Floor button was pressed
- *   onMic()         the Test mic button was pressed
+ *   onTalk(held)    the Hold to talk button was pressed (true) or let go (false)
  *   onPair(code)    a pairing code was typed
  *   onChat(text)    a message was typed in the page's own box
  *   inSession()     whether a VR or passthrough session runs
  */
-export function createPageUi({ spaces, onEnter, onSpace, onFloor, onMic, onPair, onChat, inSession }) {
+export function createPageUi({ spaces, onEnter, onSpace, onFloor, onTalk, onPair, onChat, inSession }) {
   $('enterVR').addEventListener('click', () => onEnter('vr'));
   $('enterAR').addEventListener('click', () => onEnter('ar'));
   for (const { name, label } of spaces) $('space').append(new Option(label, name));
   $('space').addEventListener('change', () => onSpace($('space').value));
   $('floor').addEventListener('click', () => onFloor());
-  $('mic').addEventListener('click', () => onMic());
+  // The talk button is held, not clicked: down is the press, and up, sliding off it or losing the pointer the release.
+  $('mic').addEventListener('pointerdown', (e) => { if (e.button === 0) onTalk(true); });
+  for (const type of ['pointerup', 'pointerleave', 'pointercancel']) $('mic').addEventListener(type, () => onTalk(false));
+  $('mic').addEventListener('contextmenu', (e) => e.preventDefault()); // a long press with a finger opens no menu
   $('pair').addEventListener('submit', (e) => {
     e.preventDefault();
     const code = $('code').value.trim();
@@ -46,7 +50,8 @@ export function createPageUi({ spaces, onEnter, onSpace, onFloor, onMic, onPair,
     // ---- the toolbar shows the room as it is, whoever changed it ----
     showSpace(name) { $('space').value = name; },
     showFloor(on) { $('floor').textContent = `Floor: ${on ? 'on' : 'off'}`; },
-    showMic(on) { $('mic').textContent = on ? 'Stop mic' : 'Test mic'; },
+    /** The talk button says what goes on (the microphone starts, the room listens, the bridge thinks), and otherwise how it is used. */
+    showTalk(state) { $('mic').textContent = TALK_STATUS[state] || 'Hold to talk'; },
 
     // ---- the bridge link's corner of the page ----
     /** One line of the conversation in the page's log. */

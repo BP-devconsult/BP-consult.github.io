@@ -3,20 +3,23 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createLink, TOKEN_KEY } from '../src/link.js';
 
+/** What a browser hands over for sound when nobody asked for ArrayBuffer. */
+class FakeBlob {}
+
 function setup({ href = 'https://bridge.example:8788/', token = null } = {}) {
   const sockets = [];
   class FakeSocket {
     constructor(url) { this.url = url; this.readyState = 0; this.sent = []; this.closeAsked = false; sockets.push(this); }
-    send(data) { this.sent.push(JSON.parse(data)); }
+    send(data) { this.sent.push(typeof data === 'string' ? JSON.parse(data) : data); } // sound stays as it was sent
     close() { this.closeAsked = true; if (this.readyState < 2) this.readyState = 2; }
     // what the network does:
     open() { this.readyState = 1; this.onopen(); }
-    message(m) { this.onmessage({ data: typeof m === 'string' ? m : JSON.stringify(m) }); }
+    message(m) { this.onmessage({ data: typeof m === 'string' || m instanceof ArrayBuffer || m instanceof FakeBlob ? m : JSON.stringify(m) }); }
     drop() { this.readyState = 3; this.onclose({}); }
   }
   const store = new Map(token ? [[TOKEN_KEY, token]] : []);
   const storage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
-  const calls = { status: [], log: [], ask: [], connected: 0, offline: [], say: [], notice: [], env: [] };
+  const calls = { status: [], log: [], ask: [], connected: 0, offline: [], say: [], notice: [], env: [], voice: [], heard: [], voiceStart: [], voiceAudio: [], voiceEnd: [] };
   const timers = [];
   const u = new URL(href);
   const link = createLink({
@@ -29,11 +32,16 @@ function setup({ href = 'https://bridge.example:8788/', token = null } = {}) {
       askForCode: (message) => calls.ask.push(message),
       connected: () => { calls.connected++; },
       offline: (seconds) => calls.offline.push(seconds),
+      voice: (state) => calls.voice.push(state),
     },
     room: {
       say: (agent, text) => calls.say.push(agent + ': ' + text),
       notice: (title, body) => calls.notice.push(title + ' | ' + body),
       setEnvironment: (name) => calls.env.push(name),
+      heard: (id, text, problem) => calls.heard.push([id, text, problem]),
+      voiceStart: (id, rate, agent) => calls.voiceStart.push([id, rate, agent]),
+      voiceAudio: (id, pcm) => calls.voiceAudio.push([id, pcm]),
+      voiceEnd: (id, problem) => calls.voiceEnd.push([id, problem]),
     },
     later: (ms, fn) => timers.push({ ms, fn }),
   });
@@ -292,4 +300,193 @@ test('storage that refuses (private mode) does not break the link', () => {
   sockets[1].onmessage({ data: JSON.stringify({ type: 'paired', token: 't' }) });
   sockets[1].onmessage({ data: JSON.stringify({ type: 'ready' }) });
   assert.equal(link.sendChat('works without storage'), true);
+});
+
+// ---- sound (phase 2B) ----
+const SILENT = { hear: false, speak: false, problem: '' };
+const bytes = (buffer) => Array.from(new Uint8Array(buffer));
+/** The frame of the shared test vector: id 7, samples 0, 1, -1, 32767, -32768. */
+const FRAME_7 = [0x07, 0, 0, 0, 0x00, 0x00, 0x01, 0x00, 0xff, 0xff, 0xff, 0x7f, 0x00, 0x80];
+
+test('the socket is told to give sound as ArrayBuffer', () => {
+  const w = setup({ token: 'tok-1' });
+  w.link.connect();
+  assert.equal(w.last().binaryType, 'arraybuffer');
+});
+
+test('voice state from the bridge is kept and handed to the ui', () => {
+  const w = connected();
+  assert.deepEqual(w.link.voice, SILENT, 'nothing is known before the bridge says it');
+  w.last().message({ type: 'voice', hear: false, speak: false, problem: 'The speech engine is starting. Try again in a moment.' });
+  assert.deepEqual(w.link.voice, { hear: false, speak: false, problem: 'The speech engine is starting. Try again in a moment.' });
+  w.last().message({ type: 'voice', hear: true, speak: true, problem: '' });
+  assert.deepEqual(w.link.voice, { hear: true, speak: true, problem: '' });
+  assert.deepEqual(w.calls.voice, [
+    { hear: false, speak: false, problem: 'The speech engine is starting. Try again in a moment.' },
+    { hear: true, speak: true, problem: '' },
+  ]);
+});
+
+test('a voice state with odd values is read as yes, no and text', () => {
+  const w = connected();
+  w.last().message({ type: 'voice', hear: 1, speak: 'yes' });
+  assert.deepEqual(w.link.voice, { hear: true, speak: true, problem: '' });
+  w.last().message({ type: 'voice', problem: 404 });
+  assert.deepEqual(w.link.voice, { hear: false, speak: false, problem: '404' });
+});
+
+test('voice state is all false again when the connection drops', () => {
+  const w = connected();
+  w.last().message({ type: 'voice', hear: true, speak: true, problem: '' });
+  w.last().drop();
+  assert.deepEqual(w.link.voice, SILENT);
+  assert.deepEqual(w.calls.voice, [{ hear: true, speak: true, problem: '' }, SILENT]);
+});
+
+test('voice state is all false again when the room pairs anew', () => {
+  const w = connected();
+  w.last().message({ type: 'voice', hear: true, speak: true, problem: '' });
+  w.link.connect('ABCD2345');
+  assert.deepEqual(w.link.voice, SILENT);
+  assert.deepEqual(w.calls.voice[w.calls.voice.length - 1], SILENT);
+});
+
+test('a connection that drops before voice was known tells the ui nothing new', () => {
+  const w = connected();
+  w.last().drop();
+  assert.deepEqual(w.calls.voice, []);
+});
+
+test('talkStart, talkAudio, talkEnd, talkCancel and voiceStop send exactly these messages', () => {
+  const w = connected();
+  const before = w.last().sent.length;
+  assert.equal(w.link.talkStart(7, 48000), true);
+  w.link.talkAudio(7, Int16Array.from([0, 1, -1, 32767, -32768]));
+  w.link.talkEnd(7);
+  w.link.talkCancel(8);
+  w.link.voiceStop();
+  const sent = w.last().sent.slice(before);
+  assert.deepEqual(sent[0], { type: 'talk_start', id: 7, rate: 48000 });
+  assert.ok(sent[1] instanceof ArrayBuffer, 'sound goes out as bytes, not as text');
+  assert.deepEqual(bytes(sent[1]), FRAME_7);
+  assert.deepEqual(sent.slice(2), [{ type: 'talk_end', id: 7 }, { type: 'talk_cancel', id: 8 }, { type: 'voice_stop' }]);
+  assert.deepEqual(w.calls.log, [], 'none of it is chat');
+});
+
+test('nothing is sent before the bridge said ready', () => {
+  const w = setup({ token: 'tok-1' });
+  const all = () => {
+    const answer = w.link.talkStart(1, 48000);
+    w.link.talkAudio(1, Int16Array.from([1, 2, 3]));
+    w.link.talkEnd(1);
+    w.link.talkCancel(1);
+    w.link.voiceStop();
+    return answer;
+  };
+  assert.equal(all(), false, 'never connected');
+  w.link.connect();
+  assert.equal(all(), false, 'still connecting');
+  w.last().open();
+  assert.equal(all(), false, 'open, but the bridge has not said ready');
+  assert.deepEqual(w.last().sent, [{ type: 'hello', token: 'tok-1' }]);
+  w.last().message({ type: 'ready' });
+  assert.equal(w.link.talkStart(2, 48000), true);
+  w.last().drop();
+  const sentBefore = w.last().sent.length;
+  assert.equal(all(), false, 'dropped');
+  assert.equal(w.last().sent.length, sentBefore);
+});
+
+test('heard, voice_start, a sound frame and voice_end reach the room', () => {
+  const w = connected();
+  w.last().message({ type: 'heard', id: 3, text: 'hello there' });
+  w.last().message({ type: 'voice_start', id: 7, rate: 22050, agent: 'bridge' });
+  w.last().message(Uint8Array.from(FRAME_7).buffer);
+  w.last().message({ type: 'voice_end', id: 7 });
+  assert.deepEqual(w.calls.heard, [[3, 'hello there', '']]);
+  assert.deepEqual(w.calls.voiceStart, [[7, 22050, 'bridge']]);
+  assert.equal(w.calls.voiceAudio.length, 1);
+  assert.equal(w.calls.voiceAudio[0][0], 7);
+  assert.deepEqual(w.calls.voiceAudio[0][1], Int16Array.from([0, 1, -1, 32767, -32768]));
+  assert.deepEqual(w.calls.voiceEnd, [[7, '']]);
+  assert.deepEqual(w.calls.log, [], 'the page log is for chat');
+});
+
+test('problems come along with heard and voice_end', () => {
+  const w = connected();
+  w.last().message({ type: 'heard', id: 3, text: '', problem: 'The speech engine took too long.' });
+  w.last().message({ type: 'voice_end', id: 7, problem: 'The speech engine stopped. It is starting again.' });
+  assert.deepEqual(w.calls.heard, [[3, '', 'The speech engine took too long.']]);
+  assert.deepEqual(w.calls.voiceEnd, [[7, 'The speech engine stopped. It is starting again.']]);
+});
+
+test('a heard without text is nothing understood, and the agent of a voice is Claude unless named', () => {
+  const w = connected();
+  w.last().message({ type: 'heard', id: 3 });
+  w.last().message({ type: 'heard', id: 4, text: 17, problem: { odd: true } });
+  w.last().message({ type: 'voice_start', id: 7, rate: 22050 });
+  assert.deepEqual(w.calls.heard, [[3, '', ''], [4, '', '']]);
+  assert.deepEqual(w.calls.voiceStart, [[7, 22050, 'Claude']]);
+});
+
+test('a voice_start without a rate that can be played is dropped', () => {
+  const w = connected();
+  for (const rate of [undefined, null, '22050', 0, -22050, NaN, 1e9]) w.last().message({ type: 'voice_start', id: 7, rate });
+  assert.deepEqual(w.calls.voiceStart, []);
+});
+
+test('a binary message that is no frame is dropped', () => {
+  const w = connected();
+  w.last().message(new ArrayBuffer(0));
+  w.last().message(Uint8Array.from([1, 2, 3]).buffer);
+  w.last().message(Uint8Array.from([7, 0, 0, 0, 1]).buffer); // an id and half a sample
+  w.last().message(new FakeBlob());
+  assert.deepEqual(w.calls.voiceAudio, []);
+  assert.equal(w.link.sendChat('still works'), true);
+});
+
+test('sound from a socket that was replaced is ignored', () => {
+  const w = connected();
+  const old = w.last();
+  w.link.connect('ABCD2345');
+  old.message(Uint8Array.from(FRAME_7).buffer);
+  old.message({ type: 'heard', id: 1, text: 'late' });
+  assert.deepEqual(w.calls.voiceAudio, []);
+  assert.deepEqual(w.calls.heard, []);
+});
+
+test('a room and a ui that know nothing of voice still work', () => {
+  const sockets = [];
+  class S { constructor() { this.readyState = 0; this.sent = []; sockets.push(this); } send(d) { this.sent.push(d); } close() { this.readyState = 2; } }
+  const said = [];
+  const link = createLink({
+    WebSocketCtor: S,
+    storage: { getItem: () => 'tok', setItem() {}, removeItem() {} },
+    loc: { protocol: 'https:', host: 'bridge.example', hostname: 'bridge.example' },
+    ui: { status() {}, log() {}, askForCode() {}, connected() {}, offline() {} },
+    room: { say: (agent, text) => said.push(text), notice() {}, setEnvironment() {} },
+    later() {},
+  });
+  link.connect();
+  const socket = sockets[0];
+  socket.readyState = 1; socket.onopen();
+  const message = (m) => socket.onmessage({ data: m instanceof ArrayBuffer ? m : JSON.stringify(m) });
+  assert.doesNotThrow(() => {
+    message({ type: 'ready' });
+    message({ type: 'voice', hear: true, speak: true, problem: '' });
+    message({ type: 'heard', id: 1, text: 'hi' });
+    message({ type: 'voice_start', id: 1, rate: 22050, agent: 'bridge' });
+    message(Uint8Array.from(FRAME_7).buffer);
+    message({ type: 'voice_end', id: 1 });
+    message({ type: 'say', agent: 'bridge', text: 'I heard: hi' });
+    socket.readyState = 3; socket.onclose({});
+  });
+  assert.deepEqual(said, ['I heard: hi']);
+});
+
+test('the demo has the same functions, and they do nothing', () => {
+  const link = createLink({ loc: { protocol: 'https:', host: 'bp-devconsult.github.io', hostname: 'bp-devconsult.github.io' } });
+  assert.deepEqual(link.voice, SILENT);
+  assert.equal(link.talkStart(1, 48000), false);
+  assert.doesNotThrow(() => { link.talkAudio(1, new Int16Array(4)); link.talkEnd(1); link.talkCancel(1); link.voiceStop(); });
 });

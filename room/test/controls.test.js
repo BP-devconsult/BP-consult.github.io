@@ -3,10 +3,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createControls, createStickSteps } from '../src/controls.js';
 
-/** A controller as the SDK hands it over: buttons that went down this frame, and the thumbstick. */
-function pad({ down = [], stick = { x: 0, y: 0 } } = {}) {
+/** A controller as the SDK hands it over: buttons that went down this frame, buttons that are held, the thumbstick. */
+function pad({ down = [], held = [], stick = { x: 0, y: 0 } } = {}) {
   return {
     getButtonDown: (id) => down.includes(id),
+    getButtonPressed: (id) => held.includes(id) || down.includes(id),
     getAxesValues: (id) => (id === 'xr-standard-thumbstick' ? stick : undefined),
   };
 }
@@ -16,7 +17,7 @@ function setup({ inSession = true } = {}) {
   const state = { inSession };
   const controls = createControls({
     inSession: () => state.inSession,
-    toggleMic: () => calls.push('mic'),
+    talk: (held) => calls.push(held ? 'talk' : 'quiet'),
     nextSpace: () => calls.push('space'),
     scroll: (step) => calls.push('scroll ' + step),
   });
@@ -74,16 +75,67 @@ test('a stick value that is no number gives no step', () => {
 
 // ---------- buttons ----------
 
-test('A on the right controller toggles the mic test', () => {
+test('holding A talks, letting go stops', () => {
   const { controls, calls } = setup();
-  controls.poll({ left: pad(), right: pad({ down: ['a-button'] }) });
-  assert.deepEqual(calls, ['mic']);
+  const held = { left: pad(), right: pad({ held: ['a-button'] }) };
+  const free = { left: pad(), right: pad() };
+  controls.poll(held);
+  assert.deepEqual(calls, ['talk']);
+  controls.poll(held);
+  controls.poll(held);
+  assert.deepEqual(calls, ['talk'], 'told once, however long it is held');
+  controls.poll(free);
+  assert.deepEqual(calls, ['talk', 'quiet']);
+  controls.poll(free);
+  assert.deepEqual(calls, ['talk', 'quiet'], 'and once when it is let go');
 });
 
-test('X on the left controller toggles the mic test', () => {
+test('X on the left hand does the same', () => {
   const { controls, calls } = setup();
-  controls.poll({ left: pad({ down: ['x-button'] }), right: pad() });
-  assert.deepEqual(calls, ['mic']);
+  controls.poll({ left: pad({ held: ['x-button'] }), right: pad() });
+  controls.poll({ left: pad(), right: pad() });
+  assert.deepEqual(calls, ['talk', 'quiet']);
+});
+
+test('both held, one released: still talking', () => {
+  const { controls, calls } = setup();
+  controls.poll({ left: pad({ held: ['x-button'] }), right: pad() });
+  controls.poll({ left: pad({ held: ['x-button'] }), right: pad({ held: ['a-button'] }) });
+  controls.poll({ left: pad(), right: pad({ held: ['a-button'] }) });
+  assert.deepEqual(calls, ['talk']);
+  controls.poll({ left: pad(), right: pad() });
+  assert.deepEqual(calls, ['talk', 'quiet']);
+});
+
+test('a session that ends while held stops talking', () => {
+  const { controls, calls, state } = setup();
+  const frozen = { left: pad(), right: pad({ held: ['a-button'] }) }; // the SDK keeps the controller as it last was
+  controls.poll(frozen);
+  state.inSession = false;
+  controls.poll(frozen);
+  controls.poll(frozen);
+  assert.deepEqual(calls, ['talk', 'quiet']);
+});
+
+test('controllers that go away while held stop talking', () => {
+  for (const gone of [{ left: undefined, right: undefined }, {}, undefined]) {
+    const { controls, calls } = setup();
+    controls.poll({ left: pad(), right: pad({ held: ['a-button'] }) });
+    controls.poll(gone); // the hands took over, or the headset's menu came up
+    assert.deepEqual(calls, ['talk', 'quiet']);
+  }
+});
+
+test('outside a session nothing talks', () => {
+  const { controls, calls } = setup({ inSession: false });
+  controls.poll({ left: pad({ held: ['x-button'] }), right: pad({ held: ['a-button'] }) });
+  assert.deepEqual(calls, []);
+});
+
+test('A or X talk, B and Y do not', () => {
+  const { controls, calls } = setup();
+  controls.poll({ left: pad({ held: ['y-button'] }), right: pad({ held: ['b-button'] }) });
+  assert.deepEqual(calls, []);
 });
 
 test('B on the right controller switches to the next space', () => {
@@ -108,6 +160,7 @@ test('the trigger, the grip and a click of the stick do nothing here', () => {
   const { controls, calls } = setup();
   const others = ['xr-standard-trigger', 'xr-standard-squeeze', 'xr-standard-thumbstick', 'thumbrest', 'menu'];
   controls.poll({ left: pad({ down: others }), right: pad({ down: others }) });
+  controls.poll({ left: pad({ held: others }), right: pad({ held: others }) });
   assert.deepEqual(calls, []);
 });
 
@@ -162,7 +215,7 @@ test('missing controllers are fine', () => {
 
 test('a hand, which has no thumbstick, is fine', () => {
   const { controls, calls } = setup();
-  const hand = { getButtonDown: () => false, getAxesValues: () => undefined };
+  const hand = { getButtonDown: () => false, getButtonPressed: () => false, getAxesValues: () => undefined };
   controls.poll({ left: hand, right: hand });
   assert.deepEqual(calls, []);
 });
@@ -175,5 +228,5 @@ test('outside a session nothing is read: the SDK keeps the last state of a contr
   assert.deepEqual(calls, []);
   state.inSession = true;
   controls.poll(frozen);
-  assert.deepEqual(calls.slice().sort(), ['mic', 'mic', 'scroll -1', 'space', 'space']);
+  assert.deepEqual(calls.slice().sort(), ['scroll -1', 'space', 'space', 'talk']);
 });

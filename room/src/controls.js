@@ -1,10 +1,10 @@
-// What the controller buttons do: A or X the mic test, B or Y the next space, the right thumbstick scrolls
-// the chat. The room is stationary (docs/DESIGN.md, Comfort): no stick walks or turns.
+// What the controller buttons do: A or X held is the talk button, B or Y the next space, the right thumbstick
+// scrolls the chat. The room is stationary (docs/DESIGN.md, Comfort): no stick walks or turns.
 // No SDK import here, so this file can be unit-tested with plain Node.
 
 // The SDK's names for the parts of a Quest controller (InputComponent in @iwsdk/xr-input).
 const THUMBSTICK = 'xr-standard-thumbstick';
-const MIC_BUTTONS = ['a-button', 'x-button'];
+const TALK_BUTTONS = ['a-button', 'x-button'];
 const SPACE_BUTTONS = ['b-button', 'y-button'];
 
 /** A push of the stick counts from here on ... */
@@ -31,28 +31,36 @@ function wentDown(pad, ids) {
   return false;
 }
 
+function isHeld(pad, ids) {
+  if (!pad) return false;
+  for (let i = 0; i < ids.length; i++) if (pad.getButtonPressed(ids[i])) return true;
+  return false;
+}
+
 /**
  * @param actions
  *   inSession()   whether a VR or passthrough session runs
- *   toggleMic()   A or X was pressed
+ *   talk(held)    A or X on either hand is held now (true, told once), or none of them any more (false, told once)
  *   nextSpace()   B or Y was pressed
  *   scroll(step)  the right stick was pushed: -1 = one entry back (older), 1 = one entry forward
  * @returns {{ poll(pads: {left?: object, right?: object}): void }}  poll: once per frame, with the SDK's `input.gamepads`
  */
-export function createControls({ inSession, toggleMic, nextSpace, scroll }) {
+export function createControls({ inSession, talk, nextSpace, scroll }) {
   const stickStep = createStickSteps();
+  let talking = false;
 
   function buttons(pad) {
-    if (!pad) return;
-    if (wentDown(pad, MIC_BUTTONS)) toggleMic();
-    if (wentDown(pad, SPACE_BUTTONS)) nextSpace();
+    if (pad && wentDown(pad, SPACE_BUTTONS)) nextSpace();
   }
 
   return {
     poll(pads) {
       // When a session ends the SDK keeps each controller as it was in its last frame. A button that went down
-      // in that frame would count as newly pressed in every frame from then on.
-      if (!pads || !inSession()) return;
+      // in that frame would count as newly pressed in every frame from then on, and a held one as held for good.
+      const live = !!pads && inSession();
+      const held = live && (isHeld(pads.left, TALK_BUTTONS) || isHeld(pads.right, TALK_BUTTONS));
+      if (held !== talking) { talking = held; talk(held); }
+      if (!live) return;
       buttons(pads.left);
       buttons(pads.right);
       const stick = pads.right && pads.right.getAxesValues(THUMBSTICK);

@@ -56,7 +56,7 @@ Each agent picks one, and you can change it:
 
 Each orb's voice comes from where the orb is (Web Audio spatial panning), so you can hear which agent is talking.
 
-The presence shows state: idle, listening (pulse), thinking, speaking (ripple), waiting for approval.
+The presence shows state: idle, listening (pulse), thinking, speaking (ripple), waiting for approval. Built so far (2B): a listening orb swells with your voice, a thinking orb turns faster while its glow breathes, and a speaking orb swells with its own voice. From the written answer to the first sound of its voice the orb keeps thinking. While the microphone starts, the orb shows the thinking look too, and the panel says "Mic starting".
 
 ## Chat panel
 
@@ -64,12 +64,19 @@ Optional and toggleable. A scrollable panel with the full conversation, each lin
 
 ## Talking
 
-- Push-to-talk on a controller button.
+- Push-to-talk on a controller button: hold A or X while you talk, and let go when you are done (built in 2B). A tap sends nothing. A message may last a minute. Pressing the button while the orb speaks silences it. The flat page has a Hold to talk button that does the same. A message of which the microphone caught less than 0.3 s is not sent either: when that is because the microphone was still starting, the room says so ("Mic ready") and asks you to say it again.
 - Always listening, with barge-in so you can interrupt an agent mid-sentence.
 - Both modes, with a toggle on the settings panel.
 - With several agents, you address one by name, or talk to the one you are facing or last spoke with.
-- Speech engine: decided, free and local only, on the bridge computer. Speech to text with whisper.cpp (base.en or small.en on the laptop's CPU), voice with Piper. No paid voice services.
+- Speech engine: free and local only, on the bridge computer: that much is decided. No paid voice services, and no sound leaves the bridge computer. Whisper base.en hears and a Piper voice speaks. How the two are run was confirmed on 2026-12-08. This design first named the programs whisper.cpp and Piper. 2B runs the same kind of models with sherpa-onnx instead, on the processor, in a process of the bridge's own, with Piper's phonemizer beside it for the voice: both come ready-made for Windows and Linux through `npm install`, where the two programs would have to be fetched or built one by one. The bridge downloads nothing by itself: the two packages come with `npm install` in the bridge folder and the models with `npm run voice-setup`, each run by hand on the bridge computer. `bridge/README.md` tells how to set it up.
+- The microphone's sound leaves the headset only while the talk button is held, with the 0.3 s just before the press. The microphone closes when the session ends and after two minutes without talking. A microphone that ends by itself is closed too: the room says so, and the next press asks for it again.
 - Pinch works as push-to-talk when you use your hands instead of controllers.
+
+**Voice on the wire (2B).** Voice travels on the room's WebSocket to the bridge, beside the chat.
+
+- Sound is sent as binary messages: four bytes with the number of the talk or the voice it belongs to (unsigned, low byte first), then the samples, 16-bit, low byte first, one channel.
+- The room sends `talk_start` (with `id` and `rate`, the sample rate of its audio context), then the sound, then `talk_end`, or `talk_cancel` to take a tap back. `voice_stop` tells the bridge to be quiet.
+- The bridge sends `voice` (with `hear`, `speak` and `problem`: what it can do, after pairing and whenever that changes), `heard` (with `id` and the `text` it understood, or a `problem`), `say` (with `agent` and `text`: the answer in writing), and for the spoken answer `voice_start` (with `id`, `rate` and `agent`), the sound, and `voice_end` (with `id`, and a `problem` if there was one).
 
 ## Showing things
 
@@ -152,11 +159,12 @@ Decided: **Tailscale on the Quest.** The Tailscale app is sideloaded on the Ques
 - The room page holds nothing secret; everything sensitive stays in the bridge's git-ignored config.
 - Pairing code is single use; session tokens expire; the bridge only accepts its own origin.
 - Agent-written 3D scenes and HTML run sandboxed (iframe sandbox / worker), not in the room's own context.
+- What you say goes to the bridge computer and nowhere else, and only while the talk button is held.
 
 ## Tech
 
 - Room: from phase 2 built on Meta's Immersive Web SDK (`@iwsdk/core` 1.2, three.js inside) with a Vite build; sources in `room/`, built files in `web/` (see "Repo layout"). The phase 1 room (plain three.js 0.187.0 as ES modules from a CDN, no build step) stays at `web/phase1/` as the link check.
-- Bridge: Node, `ws`, Claude Agent SDK, Playwright Chromium for page rendering, whisper.cpp and Piper for speech. Runs on Windows and Linux.
+- Bridge: Node, `ws`, Claude Agent SDK, Playwright Chromium for page rendering. For speech (confirmed on 2026-12-08, see "Talking"), the npm packages `sherpa-onnx-node` (Apache-2.0; Whisper base.en and a Piper voice on ONNX Runtime) and `piper-phonemize-node` (GPL-3.0-or-later); both are optional and never part of this repo, and a bridge without them has no voice and works as before. Runs on Windows and Linux.
 - Hosting: the room is served from GitHub Pages for this repo, or by the bridge itself through Tailscale (simpler: one origin, no mixed content). Plan: the bridge serves it; GitHub Pages hosts a demo mode that runs without a bridge.
 
 ## Repo layout
@@ -167,6 +175,7 @@ room/public/          files that go into the build as they are: the Quest keyboa
                       the headset keyboard test (kbtest3.html), the phase 1 room (phase1/), the scene, the panel
 web/                  the built room: static files, written by the build only, never by hand
 bridge/               the bridge on your computer (Node); it serves web/
+bridge/models/        the speech models, fetched by `npm run voice-setup`; never committed
 docs/                 this design, and HEADSET-CHECK.md: what to try on the Quest after an update of the room
 .github/workflows/    build-room.yml builds room/ into web/
 ```
@@ -185,4 +194,4 @@ docs/                 this design, and HEADSET-CHECK.md: what to try on the Ques
 
 Each phase ends with a short checklist for Bobby to run on the Quest 3, since it can't be tested in a real headset from the build side. Page logic is tested on desktop with the Immersive Web Emulator and headless Chromium.
 
-**Where it stands (2026-12-08).** Phase 1 is done. Phase 2 is built in three parts. 2A, the room rebuilt on IWSDK: the five spaces and passthrough, the orb, a scrolling chat panel with typed chat through the Quest keyboard, controllers and hands (point and pull the trigger or pinch), a grab bar for the panel, the mic test, the bridge link. It is built and waits for its headset check. 2B is the voice loop (speech to text and text to speech on the bridge, push-to-talk, the orb's voice). 2C is always listening, barge-in and pinch to talk.
+**Where it stands (2026-12-08).** Phase 1 is done. Phase 2 is built in three parts. 2A, the room rebuilt on IWSDK: the five spaces and passthrough, the orb, a scrolling chat panel with typed chat through the Quest keyboard, controllers and hands (point and pull the trigger or pinch), a grab bar for the panel, a mic test, the bridge link. It is built and waits for its headset check. 2B, the voice loop, is built on top of it and takes the mic test's place: hold A or X and talk, your words appear in the chat, and the orb answers aloud from where it floats. So far it has run against a stand-in for the speech engine only; the real engine first runs on the bridge computer, with `npm run voice-check`: its download was agreed on 2026-12-08. 2C is always listening, barge-in and pinch to talk.

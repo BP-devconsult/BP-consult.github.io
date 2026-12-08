@@ -8,7 +8,7 @@
     "dev": "iwsdk dev restart --open --foreground",
     "build": "vite build",
     "test": "node --test \"test/*.test.js\"",
-    "test:emulator": "node test/emulator/room.mjs && node test/emulator/keyboard.mjs && node test/emulator/controls.mjs && node test/emulator/page.mjs"
+    "test:emulator": "node test/emulator/room.mjs && node test/emulator/keyboard.mjs && node test/emulator/controls.mjs && node test/emulator/voice.mjs && node test/emulator/page.mjs"
   },
   "dependencies": {
     "@iwsdk/core": "1.2.0",

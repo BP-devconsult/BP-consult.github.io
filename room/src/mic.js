@@ -1,4 +1,6 @@
-// The mic test: the orb pulses with your voice. Nothing is recorded and nothing leaves the headset.
+// The microphone. While it is open, its sound comes in small pieces (onBlock) and its loudness can be read (level):
+// the orb pulses with it. What is done with the pieces is not decided here: push-to-talk (voice/talk.js) sends them to
+// the bridge only while the talk button is held.
 // No SDK import here, so this file can be unit-tested with plain Node.
 
 /** What the browser is asked for. */
@@ -34,65 +36,109 @@ export function awake(context) {
  * @param env
  *   getUserMedia(constraints) -> Promise<MediaStream>   the browser's microphone request
  *   audioContext() -> AudioContext                      the page's audio context, awake
+ *   workletUrl                                          the address of capture-worklet.js, the recorder
+ *   AudioWorkletNodeCtor                                the browser's AudioWorkletNode (a test hands in its own)
  *   inSession() -> boolean                              whether a VR or passthrough session runs
  *   later(ms, fn)                                       calls fn after ms milliseconds
  *   ui: { status(text), notice(title, body) }           the page's status line and the room's panel
- * @returns {{ on: boolean, level(): number, toggle(): Promise<boolean> }}
- *   level: 0 to 1, 0 while the test is off; toggle: switches the test, resolves to whether it is on now
+ * @returns {{
+ *   on: boolean,                 // the microphone is open
+ *   rate(): number,              // samples a second of the pieces, 0 while closed
+ *   level(): number,             // 0 to 1, 0 while closed
+ *   open(): Promise<boolean>,    // asks the browser if need be; resolves to whether the microphone is open now
+ *   close(): void,
+ *   onBlock: null | ((samples: Float32Array) => void),   // every piece of sound while the microphone is open
+ * }}
  */
-export function createMic({ getUserMedia, audioContext, inSession, later, ui }) {
+export function createMic({ getUserMedia, audioContext, workletUrl, AudioWorkletNodeCtor = globalThis.AudioWorkletNode, inSession, later, ui }) {
   const buffer = new Uint8Array(SAMPLES);
-  let stream = null;
-  let source = null;
-  let analyser = null;
-  let asking = null; // the request that is under way, so that a second press does not make a second one
+  let open = null;     // what is wired while the microphone is open: { stream, context, source, analyser, recorder, silent }
+  let asking = null;   // the request that is under way, so that a second open does not make a second one
+  let loaded = null;   // the audio context whose recorder is loaded: a context loads it once
+  let closes = 0;      // counts close() calls: an answer that comes after a close is for nobody
 
-  function stopTracks(s) { for (const track of s.getTracks()) track.stop(); }
+  function stopTracks(stream) { for (const track of stream.getTracks()) track.stop(); }
 
-  function switchOff() {
-    stopTracks(stream);
-    source.disconnect();
-    stream = source = analyser = null;
-    ui.status('Mic off');
-    if (inSession()) ui.notice('Mic off', 'Press A or X to test it again.');
+  /**
+   * Ends a recorder for good. Taking it apart is not enough: the browser goes on calling a recorder on the audio
+   * thread until the recorder itself gives up, and capture-worklet.js does that when it is told 'end'.
+   */
+  function endRecorder(recorder) {
+    try { recorder.port.postMessage('end'); } catch { /* its port is gone, and so is the recorder */ }
+  }
+
+  function failed(e, about) {
+    const why = (e && (e.message || e.name)) || String(e);
+    ui.status('Mic failed: ' + why);
+    ui.notice('Mic problem', about + why);
     return false;
   }
 
   async function switchOn() {
-    let got = null;
+    const mine = closes;
+    let context = null;
     try {
-      got = await getUserMedia(MIC_ASK);
-      const context = audioContext();
-      const node = context.createMediaStreamSource(got);
-      const meter = context.createAnalyser();
-      meter.fftSize = SAMPLES;
-      node.connect(meter);
-      stream = got; source = node; analyser = meter;
+      context = audioContext();
+      if (!context.audioWorklet || !AudioWorkletNodeCtor) throw new Error('This browser cannot record sound in a page.');
+      if (loaded !== context) { await context.audioWorklet.addModule(workletUrl); loaded = context; }
+    } catch (e) { return mine === closes ? failed(e, 'The microphone cannot be used: ') : false; }
+    if (mine !== closes) return false; // closed while the recorder was loading: the browser is not even asked
+
+    let stream = null;
+    try { stream = await getUserMedia(MIC_ASK); }
+    catch (e) { return mine === closes ? failed(e, 'The browser did not give microphone access: ') : false; }
+    if (mine !== closes) { stopTracks(stream); return false; } // closed while the browser was asking
+
+    let source = null, recorder = null, silent = null;
+    try {
+      source = context.createMediaStreamSource(stream);
+      const analyser = context.createAnalyser();
+      analyser.fftSize = SAMPLES;
+      source.connect(analyser);
+      recorder = new AudioWorkletNodeCtor(context, 'capture', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, channelCountMode: 'explicit' });
+      recorder.port.onmessage = (event) => { if (mic.onBlock) mic.onBlock(event.data); };
+      source.connect(recorder);
+      // A browser only runs a node whose sound ends up somewhere. The gain of 0 lets none of it out.
+      silent = context.createGain();
+      silent.gain.value = 0;
+      recorder.connect(silent);
+      silent.connect(context.destination);
+      // A microphone can end under the page: unplugged, or taken away by the system. Without this the room would go
+      // on believing that it hears, and send silence. (A track that the page stops itself tells nobody.)
+      const gone = () => {
+        if (!open || open.stream !== stream) return; // the room closed it first, or this is an older microphone
+        mic.close();
+        ui.notice('Mic problem', 'The microphone stopped by itself. The room asks for it again the next time you talk.');
+      };
+      for (const track of stream.getTracks()) track.addEventListener('ended', gone);
+      open = { stream, context, source, analyser, recorder, silent };
     } catch (e) {
-      if (got) stopTracks(got); // never leave the microphone open behind a failure
-      const why = (e && (e.message || e.name)) || String(e);
-      ui.status('Mic failed: ' + why);
-      ui.notice('Mic problem', 'The browser did not give microphone access: ' + why);
-      return false;
+      stopTracks(stream); // never leave the microphone open behind a failure
+      if (recorder) endRecorder(recorder);
+      for (const node of [source, recorder, silent]) { try { if (node) node.disconnect(); } catch { /* it was not wired yet */ } }
+      return failed(e, 'The microphone cannot be used: ');
     }
-    ui.status('Mic on: talk and watch the orb');
-    if (inSession()) ui.notice('Mic on', 'Talk and watch the orb pulse. Press A or X again to stop.');
+    ui.status('Mic on');
     return true;
   }
 
-  return {
-    get on() { return stream !== null; },
+  const mic = {
+    onBlock: null,
+
+    get on() { return open !== null; },
+
+    rate() { return open ? open.context.sampleRate : 0; },
 
     level() {
-      if (!analyser) return 0;
-      analyser.getByteTimeDomainData(buffer);
+      if (!open) return 0;
+      open.analyser.getByteTimeDomainData(buffer);
       return levelOf(buffer);
     },
 
-    toggle() {
+    open() {
+      if (open) return Promise.resolve(true);
       if (asking) return asking;
-      if (stream) return Promise.resolve(switchOff());
-      const request = switchOn().finally(() => { asking = null; });
+      const request = switchOn().finally(() => { if (asking === request) asking = null; });
       asking = request;
       // In VR the browser's question about the microphone may be out of sight. Without a word the press would
       // seem to do nothing.
@@ -103,5 +149,19 @@ export function createMic({ getUserMedia, audioContext, inSession, later, ui }) 
       });
       return request;
     },
+
+    close() {
+      closes++;
+      asking = null; // a request that is under way gives its microphone back when the answer comes
+      if (!open) return;
+      const { stream, source, recorder, silent } = open;
+      open = null;
+      recorder.port.onmessage = null;
+      endRecorder(recorder);
+      stopTracks(stream);
+      for (const node of [source, recorder, silent]) { try { node.disconnect(); } catch { /* already apart */ } }
+      ui.status('Mic off');
+    },
   };
+  return mic;
 }

@@ -1,0 +1,32 @@
+[
+  {
+    "file": "whisper-base.en/base.en-encoder.int8.onnx",
+    "url": "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base.en/resolve/59eea950fc76df2453efb57e6c0fd334548e8ffe/base.en-encoder.int8.onnx",
+    "bytes": 29120534,
+    "sha256": "ef6b936f4c9b1d90a3b68634b60c4ed8576b26172b33c2535ec0e933c9edb823"
+  },
+  {
+    "file": "whisper-base.en/base.en-decoder.int8.onnx",
+    "url": "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base.en/resolve/59eea950fc76df2453efb57e6c0fd334548e8ffe/base.en-decoder.int8.onnx",
+    "bytes": 130669978,
+    "sha256": "f7162ad6db2dbef16cfaeaa7f945b9d7dd9c1b8d472f6aca82f2273d185e4d41"
+  },
+  {
+    "file": "whisper-base.en/base.en-tokens.txt",
+    "url": "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base.en/resolve/59eea950fc76df2453efb57e6c0fd334548e8ffe/base.en-tokens.txt",
+    "bytes": 835554,
+    "gitBlob": "3480e077d2fc94c521e1cadb2e66cde18138b3ef"
+  },
+  {
+    "file": "voice-en_US-amy-medium/en_US-amy-medium.onnx",
+    "url": "https://huggingface.co/csukuangfj/vits-piper-en_US-amy-medium/resolve/79936839cc9409b1a752a45c629fe21639e1c1b2/en_US-amy-medium.onnx",
+    "bytes": 63201425,
+    "sha256": "fbaa8e36d8f26fe6f3ebb65cab461e629d8b37a5b7c5fb78fb64317db73e1c25"
+  },
+  {
+    "file": "voice-en_US-amy-medium/tokens.txt",
+    "url": "https://huggingface.co/csukuangfj/vits-piper-en_US-amy-medium/resolve/79936839cc9409b1a752a45c629fe21639e1c1b2/tokens.txt",
+    "bytes": 921,
+    "gitBlob": "82449830b618abdb4d2f1a2de38db6c322d906d4"
+  }
+]

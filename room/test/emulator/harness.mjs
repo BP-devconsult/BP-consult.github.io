@@ -28,15 +28,28 @@ async function healthy() {
   try { const r = await fetch(`${PAGE}/health`); return r.ok && (await r.text()) === 'ok'; } catch { return false; }
 }
 
+/** The stand-in speech engine of the bridge's own tests: it "hears" facts about the sound and "speaks" a tone. */
+export const STAND_IN_ENGINE = path.join(repoRoot, 'bridge', 'test', 'fixtures', 'fake-engine.js');
+
 let bridge = null;
+let bridgeOptions = {};
 export const bridgeLog = [];
 /**
  * Starts bridge/server.js and waits until it answers. A bridge that already runs is not used: it may be running
  * older code, and its pairing code cannot be read from here.
+ * options.config: settings for this run (the speech engine, for one). The bridge then reads a temporary file with
+ * them in place of bridge/config.json. A later call without options starts the bridge the same way again.
  */
-export async function startBridge() {
+export async function startBridge(options = bridgeOptions) {
+  bridgeOptions = options;
   if (await healthy()) throw new Error(`A bridge already answers at ${PAGE}. Stop it first: these tests start their own.`);
-  bridge = spawn(process.execPath, ['server.js'], { cwd: path.join(repoRoot, 'bridge'), stdio: ['ignore', 'pipe', 'pipe'] });
+  const env = { ...process.env };
+  if (options.config) {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'room-bridge-')), 'config.json');
+    fs.writeFileSync(file, JSON.stringify({ port: PORT, host: '127.0.0.1', ...options.config }));
+    env.BRIDGE_CONFIG = file;
+  }
+  bridge = spawn(process.execPath, ['server.js'], { cwd: path.join(repoRoot, 'bridge'), stdio: ['ignore', 'pipe', 'pipe'], env });
   const keep = (b) => { bridgeLog.push(String(b)); if (bridgeLog.length > 200) bridgeLog.shift(); };
   bridge.stdout.on('data', keep); bridge.stderr.on('data', keep);
   for (let i = 0; i < 50; i++) { if (await healthy()) return { started: true }; await sleep(100); }
@@ -119,6 +132,18 @@ export async function keyboardFrame(page, timeout = 8000) {
   return frame;
 }
 
+/**
+ * Pairs the page with the bridge this run started: types the code the bridge printed. Resolves to whether the
+ * page is connected then.
+ */
+export async function pair(page) {
+  await page.waitForFunction(() => !document.getElementById('pair').hidden, { timeout: 5000 }).catch(() => {});
+  await page.type('#code', pairingCode() || '');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => !document.getElementById('chat').hidden, { timeout: 5000 }).catch(() => {});
+  return page.evaluate(() => !document.getElementById('chat').hidden);
+}
+
 /** Enters VR with a real tap on the helper frame's button, as on the headset. Returns the frame. */
 export async function enterVR(page) {
   const frame = await keyboardFrame(page);
@@ -199,13 +224,14 @@ export async function brightest(page, box) {
 /**
  * Runs the modes named on the command line (all of them when none is named) against the bridge, then reports.
  * `modes` maps a name to a function that returns the browser it opened, if any, for closing.
+ * `bridgeOptions` goes to startBridge: { config } gives the bridge settings of this run's own.
  */
-export async function runModes(title, modes) {
+export async function runModes(title, modes, bridgeOptions = {}) {
   const asked = process.argv.slice(2);
   const list = asked.length ? asked : Object.keys(modes);
   const unknown = list.filter((m) => !modes[m]);
   if (unknown.length) { console.error('Unknown mode: ' + unknown.join(', ') + '. Modes: ' + Object.keys(modes).join(', ')); process.exit(2); }
-  try { await startBridge(); } catch (e) { console.error('FAILED: ' + (e.message || e)); process.exit(2); }
+  try { await startBridge(bridgeOptions); } catch (e) { console.error('FAILED: ' + (e.message || e)); process.exit(2); }
   for (const mode of list) {
     console.log(title + ' emulator test: ' + mode);
     let browser = null;

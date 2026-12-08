@@ -72,7 +72,7 @@ const modes = {
     await sleep(400);
     const quiet = await orb();
     check('back at level 0 the orb shrinks again', !!quiet && quiet.scale < 1.1, JSON.stringify(quiet));
-    // The orb can also follow a source that it asks in every frame (the mic test is one).
+    // The orb can also follow a source that it asks in every frame (the voice loop gives it one).
     await page.evaluate(() => { window.room._test.orb.source = () => 1; });
     await sleep(400);
     const following = await orb();
@@ -213,7 +213,7 @@ const modes = {
     check('and one VR session', now.mode === 'vr' && now.session, JSON.stringify(now));
     const HOW_TO = 'Room: To type: point at the message box below and pull the trigger, or pinch.' +
       ' | Room: To move this panel: point at the grey bar under it and hold the trigger or a pinch. Same for the orb.' +
-      ' | Room: A or X: mic test. B or Y: next space. Right stick: scroll.';
+      ' | Room: A or X: hold and talk. B or Y: next space. Right stick: scroll.';
     check('on entering, the panel tells how to type, how to move things and what the buttons do', (await chatText(page)) === HOW_TO, await chatText(page));
     const init = await page.evaluate(() => ({ mode: window.__lastMode, optional: window.__lastInit.optionalFeatures }));
     check('the session is asked for with hand tracking', init.mode === 'immersive-vr' && init.optional.includes('hand-tracking'), JSON.stringify(init));

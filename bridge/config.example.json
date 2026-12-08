@@ -8,5 +8,6 @@
   "allowedOrigins": [],
   "lanPort": 0,
   "lanCert": "lan-cert.pem",
-  "lanKey": "lan-key.pem"
+  "lanKey": "lan-key.pem",
+  "speech": { "engine": "auto", "threads": 2 }
 }
