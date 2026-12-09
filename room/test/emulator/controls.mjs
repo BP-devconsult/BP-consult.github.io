@@ -3,7 +3,8 @@
 // Modes:
 //   buttons     B and Y switch to the next space, once per press; the other buttons and the sticks change nothing,
 //               and no stick moves or turns the person
-//   scroll      the right thumbstick scrolls the chat, one entry per push
+//   scroll      the right thumbstick scrolls the chat: one row for a flick, and on while it is held, more slowly
+//               when it is pushed only half way
 //   novoice     a bridge without a voice (this run's bridge has it switched off): A or X held says why nothing
 //               happens, the microphone is not even asked for, and a typed message is still answered in writing
 //               (voice.mjs has the talk button at work, with a bridge that can hear and speak)
@@ -84,35 +85,38 @@ const modes = {
     const { browser, page, errors, stick } = await enterRoom();
     // On entering, the room has said how it is used: those lines stand above the messages.
     const above = await page.evaluate(() => window.room.chat.entries.length);
-    await page.evaluate(() => { for (let i = 1; i <= 10; i++) window.room.say('Claude', 'message ' + i); });
+    await page.evaluate(() => { for (let i = 1; i <= 40; i++) window.room.say('Claude', 'message ' + i); });
     const rows = () => page.evaluate(() => window.room._test.panel.rows().map((r) => r.text));
     const ends = async () => { const r = await rows(); return r[0] + ' .. ' + r[r.length - 1]; };
-    check('ten messages: the panel shows the newest eight', (await ends()) === 'message 3 .. message 10', await ends());
-    await stick('right', 0, -1);
-    await sleep(400);
-    check('the right stick pushed up brings one older message into view', (await ends()) === 'message 2 .. message 9', await ends());
-    await sleep(1000);
-    check('holding the stick up scrolls no further', (await ends()) === 'message 2 .. message 9', await ends());
-    await stick('right', 0, 0); await sleep(300);
-    await stick('right', 0, -1); await sleep(300);
-    check('a second push goes one more back', (await ends()) === 'message 1 .. message 8', await ends());
-    await stick('right', 0, 0); await sleep(300);
-    await stick('right', 0, 1); await sleep(300);
-    check('the stick pulled down goes one forward again', (await ends()) === 'message 2 .. message 9', await ends());
-    await stick('right', 0, 0); await sleep(300);
-    await stick('left', 0, -1); await sleep(400);
+    const back = () => page.evaluate(() => window.room.chat.offset); // rows back from the newest
+    check('forty messages: the panel shows the newest eight', (await ends()) === 'message 33 .. message 40', await ends());
+    // A flick: pushed and let go well before the push counts as held (HOLD, 0.4 s).
+    await stick('right', 0, -1); await sleep(120); await stick('right', 0, 0); await sleep(300);
+    check('a flick of the right stick up brings one older message into view', (await ends()) === 'message 32 .. message 39', await ends());
+    await stick('right', 0, 1); await sleep(120); await stick('right', 0, 0); await sleep(300);
+    check('a flick down goes one forward again', (await ends()) === 'message 33 .. message 40', await ends());
+    // Held: one row at once, then on and on (20 rows a second with the stick pushed all the way).
+    await stick('right', 0, -1); await sleep(1000); await stick('right', 0, 0); await sleep(300);
+    const full = await back();
+    check('held up for a second, the stick scrolls on: many rows, not one', full >= 6 && full <= 25, full + ' rows');
+    await stick('right', 0, -0.6); await sleep(1000); await stick('right', 0, 0); await sleep(300);
+    const half = (await back()) - full;
+    check('pushed only half way for a second, it scrolls on more slowly', half >= 1 && half < full, half + ' rows, against ' + full);
+    const was = await back();
+    await stick('left', 0, -1); await sleep(1000);
     await stick('left', 0, 0); await sleep(300);
-    check('the left stick does not scroll', (await ends()) === 'message 2 .. message 9', await ends());
-    // Up to the very first line of the conversation, one push for each row that is still out of sight.
-    for (let i = 0; i < above + 1; i++) { await stick('right', 0, -1); await sleep(250); await stick('right', 0, 0); await sleep(250); }
+    check('the left stick does not scroll', (await back()) === was, (await back()) + ' rows, was ' + was);
+    // Held on, up to the very first line of the conversation (about 50 rows: under 3 s).
+    await stick('right', 0, -1); await sleep(4000); await stick('right', 0, 0); await sleep(300);
     const top = await ends();
-    check('pushed on, the stick reaches the first line: what the room said on entering', top.startsWith('To type: '), top);
+    check('held on, the stick reaches the first line: what the room said on entering', top.startsWith('To type: '), top);
+    check('and stops there', (await back()) === above + 40 - 8, (await back()) + ' rows back of ' + (above + 40));
     await stick('right', 0, -1); await sleep(300);
     check('at the first line another push changes nothing', (await ends()) === top, await ends());
     await stick('right', 0, 0); await sleep(300);
-    await page.evaluate(() => window.room.say('Claude', 'message 11'));
+    await page.evaluate(() => window.room.say('Claude', 'message 41'));
     await sleep(300);
-    check('a new message brings the panel back to the newest', (await ends()) === 'message 4 .. message 11', await ends());
+    check('a new message brings the panel back to the newest', (await ends()) === 'message 34 .. message 41', await ends());
     check('no page errors', errors.length === 0, errors.slice(0, 5).join(' | '));
     return browser;
   },

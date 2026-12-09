@@ -50,7 +50,7 @@ Send back: which parts worked; from "The microphone question", whether VR opened
    - How long is it from letting go to the first sound of the answer? Count the seconds, roughly.
    - Were your words understood? Note what came out wrong.
    - If the panel says "Voice is not set up", the bridge has no voice yet: see "Before you start".
-5. **Buttons.** B or Y switches to the next space; there are five. Push the right stick up or down: the conversation scrolls one row per push.
+5. **Buttons.** B or Y switches to the next space; there are five. Push the right stick up or down: the conversation moves one row at once, and keeps scrolling while you hold the stick, faster the further you push it.
 6. **Hands.** Put the controllers down. Point with a hand at the message box and pinch: the keyboard opens. Pinch and hold on the grey bar or on the orb: it moves with your hand. Talking needs a controller for now.
 7. **After a pause.** After two minutes without talking the room closes the microphone. Steps 5 and 6 took a while; if it has been less than two minutes since you last talked, wait until it has. Then pick up a controller, press A or X and talk at the same moment. The line says "Mic starting" first. Did your first word come through this time?
    - Take the headset off for half a minute, put it on again, and talk. Does it work? If the panel shows "Mic problem: The microphone stopped by itself", note it: the room asks for the microphone again at your next press, so talking must work all the same. If the panel says "Did not catch that" although you spoke, note that too.
