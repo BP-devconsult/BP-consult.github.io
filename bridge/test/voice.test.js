@@ -5,7 +5,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MAX_SPOKEN_CHARS, MAX_TALK_SECONDS, MIN_TALK_SECONDS, QUIET, createVoiceSession } from '../voice.js';
+import { EARLY_SECONDS, MAX_SPOKEN_CHARS, MAX_TALK_SECONDS, MIN_TALK_SECONDS, QUIET, createVoiceSession } from '../voice.js';
+import { TAIL_SECONDS } from '../speech/pieces.js';
 import { createSpeech } from '../speech/index.js';
 import { frame, readFrame } from '../speech/pcm.js';
 import { spokenSamples } from './fixtures/fake-engine.js';
@@ -62,6 +63,19 @@ function soundOf(frames, id) {
   let at = 0;
   for (const p of pieces) { all.set(p, at); at += p.length; }
   return all;
+}
+
+/** The sound of every piece handed to the engine, joined in order. */
+function joinedPieces(transcribed) {
+  const all = new Int16Array(transcribed.reduce((n, [pcm]) => n + pcm.length, 0));
+  let at = 0;
+  for (const [pcm] of transcribed) { all.set(pcm, at); at += pcm.length; }
+  return all;
+}
+/** Sends `pcm` as frames of a tenth of a second into the open talk `id`, up to (not including) sample `to`. */
+function sendFrames(session, id, pcm, rate, from = 0, to = pcm.length) {
+  const step = Math.round(rate / 10);
+  for (let at = from; at < to; at += step) session.binary(frame(id, pcm.subarray(at, Math.min(at + step, to))));
 }
 
 test('the limits are the plan\'s', () => {
@@ -218,11 +232,11 @@ test('sound past 60 s is dropped and the talk still ends normally', async () => 
   session.binary(frame(1, second));
   session.message({ type: 'talk_end', id: 1 });
   await turn();
-  const [pcm, rate] = speech.calls.transcribed[0];
-  assert.equal(rate, 8000);
-  assert.equal(pcm.length, 60 * 8000);
+  const pcm = joinedPieces(speech.calls.transcribed);
+  assert.ok(speech.calls.transcribed.every(([, rate]) => rate === 8000));
+  assert.equal(pcm.length, 60 * 8000, 'the pieces handed to the engine are the first 60 s');
   assert.deepEqual(pcm.subarray(59 * 8000), last.subarray(0, 8000), 'the first half of the frame that crossed the limit is kept');
-  assert.deepEqual(sent, [{ type: 'heard', id: 1, text: 'hello there' }]);
+  assert.deepEqual(sent, [{ type: 'heard', id: 1, text: Array(speech.calls.transcribed.length).fill('hello there').join(' ') }]);
 });
 
 test('quiet sound is not transcribed', async () => {
@@ -299,6 +313,153 @@ test('two talks that end one after the other are both answered, in order', async
 });
 
 // ---- speaking ----
+// ---- long talks are heard while the person still talks ----
+const LONG_RATE = 8000;
+const EARLY = EARLY_SECONDS + TAIL_SECONDS; // the sound not yet heard reaches this, and its first piece goes out
+
+test('a piece goes to the engine once 17 s of a talk are not yet heard', () => {
+  assert.deepEqual([EARLY_SECONDS, EARLY], [15, 17]);
+});
+
+test('a 40 s talk hands its first piece to the engine while the person still talks, cut where it is quiet', async () => {
+  const speech = speechLike({ hears: (pcm) => `piece of ${(pcm.length / LONG_RATE).toFixed(1)} s` });
+  const got = sessionFor(speech);
+  const pcm = sound(40, LONG_RATE);
+  pcm.fill(0, 12 * LONG_RATE, 12.3 * LONG_RATE); // a breath at 12 s
+  got.session.message({ type: 'talk_start', id: 1, rate: LONG_RATE });
+  sendFrames(got.session, 1, pcm, LONG_RATE, 0, (EARLY - 0.1) * LONG_RATE);
+  assert.equal(speech.calls.transcribed.length, 0, 'not before 17 s');
+  sendFrames(got.session, 1, pcm, LONG_RATE, (EARLY - 0.1) * LONG_RATE, EARLY * LONG_RATE);
+  assert.equal(speech.calls.transcribed.length, 1, 'at 17 s the first piece goes out');
+  const first = speech.calls.transcribed[0][0].length / LONG_RATE;
+  assert.ok(first >= 12 && first <= 12.3, 'cut in the breath: ' + first);
+  sendFrames(got.session, 1, pcm, LONG_RATE, EARLY * LONG_RATE);
+  const beforeEnd = speech.calls.transcribed.length;
+  assert.ok(beforeEnd >= 2, 'more pieces while the talk goes on: ' + beforeEnd);
+  for (const [piece, rate] of speech.calls.transcribed) {
+    assert.equal(rate, LONG_RATE);
+    assert.ok(piece.length <= EARLY_SECONDS * LONG_RATE, 'no piece is longer than 15 s');
+  }
+  got.session.message({ type: 'talk_end', id: 1 });
+  await turn();
+  assert.equal(speech.calls.transcribed.length, beforeEnd + 1, 'at the end only the rest is left to hear');
+  assert.deepEqual(joinedPieces(speech.calls.transcribed), pcm, 'the pieces together are the whole talk, in order');
+  assert.equal(got.sent.length, 1, 'one answer for the whole talk');
+  assert.deepEqual(got.heard, [got.sent[0].text]);
+  assert.match(got.sent[0].text, /^piece of 12\.\d s piece of/);
+});
+
+test('the pieces\' texts are joined in order, whichever answers first', async () => {
+  const answers = [];
+  const speech = speechLike({ hears: () => new Promise((resolve) => answers.push(resolve)) });
+  const got = sessionFor(speech);
+  got.talk(1, sound(30, LONG_RATE), LONG_RATE);
+  await turn();
+  assert.equal(answers.length, 3, '30 s: two pieces while talking, and the rest');
+  answers[2]('three.');
+  answers[0](' One ');
+  await turn();
+  assert.deepEqual(got.sent, [], 'no answer while a piece is still being heard');
+  answers[1]('two');
+  await turn(); await turn();
+  assert.deepEqual(got.sent, [{ type: 'heard', id: 1, text: 'One two three.' }]);
+  assert.deepEqual(got.heard, ['One two three.']);
+});
+
+test('a quiet early piece is not handed to the engine', async () => {
+  const speech = speechLike({ hears: () => 'words' });
+  const got = sessionFor(speech);
+  const pcm = sound(25, LONG_RATE);
+  pcm.set(sound(20, LONG_RATE, QUIET * 0.5)); // 20 s of near silence, then 5 s of talk
+  got.talk(1, pcm, LONG_RATE);
+  await turn();
+  assert.equal(speech.calls.transcribed.length, 1, 'only the part with talk in it');
+  assert.deepEqual(got.sent, [{ type: 'heard', id: 1, text: 'words' }]);
+});
+
+test('a piece that only names a noise leaves no gap in the text', async () => {
+  const texts = ['Hello', '[BLANK_AUDIO]', 'again'];
+  const speech = speechLike({ hears: () => texts.shift() });
+  const got = sessionFor(speech);
+  got.talk(1, sound(30, LONG_RATE), LONG_RATE);
+  await turn(); await turn();
+  assert.deepEqual(got.sent, [{ type: 'heard', id: 1, text: 'Hello again' }]);
+});
+
+test('a talk cancelled while a piece of it is heard gets no answer', async () => {
+  let answer;
+  const speech = speechLike({ hears: () => new Promise((resolve) => { answer = resolve; }) });
+  const got = sessionFor(speech);
+  got.session.message({ type: 'talk_start', id: 1, rate: LONG_RATE });
+  sendFrames(got.session, 1, sound(20, LONG_RATE), LONG_RATE);
+  assert.equal(speech.calls.transcribed.length, 1);
+  got.session.message({ type: 'talk_cancel', id: 1 });
+  await turn(); // the stand-in engine takes the piece in a moment
+  answer('too late');
+  await turn(); await turn();
+  assert.deepEqual(got.sent, []);
+  assert.deepEqual(got.heard, []);
+});
+
+test('a new talk while a piece of the old one is heard: only the new one is answered', async () => {
+  const answers = [];
+  const speech = speechLike({ hears: (pcm) => new Promise((resolve) => answers.push(() => resolve('len ' + pcm.length))) });
+  const got = sessionFor(speech);
+  got.session.message({ type: 'talk_start', id: 1, rate: LONG_RATE });
+  sendFrames(got.session, 1, sound(20, LONG_RATE), LONG_RATE);
+  got.talk(2, sound(1, LONG_RATE), LONG_RATE); // the old talk never ended: the room started a new one
+  await turn(); // the stand-in engine takes the pieces in a moment
+  assert.equal(answers.length, 2);
+  for (const answer of answers) answer();
+  await turn(); await turn();
+  assert.deepEqual(got.sent, [{ type: 'heard', id: 2, text: 'len 8000' }]);
+});
+
+test('a failing piece gives one answer with the problem, and no promise is left unhandled', async () => {
+  const unhandled = [];
+  const note = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', note);
+  try {
+    let calls = 0;
+    const speech = speechLike({ hears: () => { calls++; if (calls === 1) throw new Error('The speech engine took too long.'); return 'fine'; } });
+    const got = sessionFor(speech);
+    got.talk(1, sound(30, LONG_RATE), LONG_RATE);
+    await turn(); await turn();
+    assert.deepEqual(got.sent, [{ type: 'heard', id: 1, text: '', problem: 'The speech engine took too long.' }]);
+    assert.deepEqual(got.heard, [], 'half a message is not handed on');
+    // The same failure in a talk that is cancelled: nobody waits for that piece any more.
+    const lost = speechLike({ hears: () => { throw new Error('The speech engine stopped. It is starting again.'); } });
+    const other = sessionFor(lost);
+    other.session.message({ type: 'talk_start', id: 5, rate: LONG_RATE });
+    sendFrames(other.session, 5, sound(20, LONG_RATE), LONG_RATE);
+    other.session.message({ type: 'talk_cancel', id: 5 });
+    await sleep(20);
+    assert.deepEqual(other.sent, []);
+    assert.deepEqual(unhandled, []);
+  } finally { process.off('unhandledRejection', note); }
+});
+
+test('a speech service that throws at once while the person talks is a problem, not an exception', async () => {
+  const speech = speechLike();
+  speech.transcribe = () => { throw new Error('The speech engine is closed.'); };
+  const got = sessionFor(speech);
+  assert.doesNotThrow(() => got.talk(1, sound(30, LONG_RATE), LONG_RATE));
+  await turn(); await turn();
+  assert.deepEqual(got.sent, [{ type: 'heard', id: 1, text: '', problem: 'The speech engine is closed.' }]);
+});
+
+test('a room that leaves while its long talk is heard gets no answer', async () => {
+  const answers = [];
+  const speech = speechLike({ hears: () => new Promise((resolve) => answers.push(resolve)) });
+  const got = sessionFor(speech);
+  got.talk(1, sound(30, LONG_RATE), LONG_RATE);
+  got.session.close();
+  for (const answer of answers) answer('words');
+  await turn(); await turn();
+  assert.deepEqual(got.sent, []);
+  assert.deepEqual(got.heard, []);
+});
+
 test('a text is spoken as voice_start, frames, voice_end', async () => {
   const speech = speechLike();
   const { session, sent, frames } = sessionFor(speech);

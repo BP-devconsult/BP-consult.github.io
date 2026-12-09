@@ -16,6 +16,18 @@ export const PAGE = `http://127.0.0.1:${PORT}`;
 export const FRAME = `http://localhost:${PORT}`;
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** The bridge's keyboard log, where the room leaves its report lines (src/keyboard/report.js). */
+export const KB_LOG = path.join(repoRoot, 'bridge', 'kbtest.log');
+/** The log's length now: hand it to kbLogSince to read only what comes after it. */
+export const kbLogLength = () => { try { return fs.statSync(KB_LOG).size; } catch { return 0; } };
+/** The log's lines written since `from` (a kbLogLength), once one of them matches `want`, or after `timeout` ms. */
+export async function kbLogSince(from, want = /./, timeout = 3000) {
+  const read = () => { try { return fs.readFileSync(KB_LOG).subarray(from).toString('utf8').split('\n').filter(Boolean); } catch { return []; } };
+  const end = Date.now() + timeout;
+  while (Date.now() < end && !read().some((line) => want.test(line))) await sleep(100);
+  return read();
+}
+
 const failures = [];
 export function check(name, ok, detail = '') {
   console.log((ok ? '  ok    ' : '  FAIL  ') + name + (ok || !detail ? '' : '  -> ' + detail));
@@ -76,6 +88,9 @@ export async function openBrowser({ inject = null, injectArg = null, slowStart =
   if (typeof media === 'string') args.push('--use-file-for-fake-audio-capture=' + media);
   args.push(...(process.env.CHROME_ARGS || '').split(' ').filter(Boolean));
   const browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', args });
+  // As on a headset where the room's address was given the microphone before: Enter VR asks no question first
+  // (mic-first.js). page.mjs's micfirst mode brings the question back with a page script of its own.
+  await browser.defaultBrowserContext().setPermission(PAGE, { permission: { name: 'microphone' }, state: 'granted' });
   const page = await browser.newPage();
   await page.setViewport({ width: 1280, height: 800 });
   const errors = [];

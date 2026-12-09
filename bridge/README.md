@@ -38,6 +38,8 @@ The `.pem` files are never committed.
 
 With voice set up, you hold A or X in the room and talk. The bridge turns what you say into text and answers aloud. Both happen on this computer: no sound goes to any service, and nothing costs money. Without voice the bridge works as before, with typed chat only.
 
+A long message is heard in pieces of up to 15 seconds while you still hold the button, so after you let go the bridge only waits for the last piece.
+
 Set it up once per computer, in the `bridge` folder:
 
 1. `npm install`. It adds two speech packages, about 45 MB on Windows and 55 MB on Linux: `sherpa-onnx-node` (Apache-2.0) runs the models, and `piper-phonemize-node` (GPL-3.0-or-later) turns text into the sounds a voice speaks.
@@ -72,7 +74,9 @@ Set it up once per computer, in the `bridge` folder:
 
 If the room says "Voice is not set up", steps 1 and 2 are missing on the computer the bridge runs on.
 
-**Turning voice off.** In `config.json` set `"speech": { "engine": "none" }` and restart the bridge. `"engine": "auto"` turns it on again. `"threads"` (1 to 16, 2 unless set) is how many processor threads each model may use.
+**Turning voice off.** In `config.json` set `"speech": { "engine": "none" }` and restart the bridge. `"engine": "auto"` turns it on again. `"threads"` (1 to 16) is how many processor threads each model may use; unless it is set, half of the computer's threads, at least 2 and at most 4.
+
+**On battery.** A laptop on battery may run the speech engine about half as fast. On the PC, on battery, the processor ran at about half its base speed, and the voice check heard its long text in 17.0 s, against 9.2 s in its first run the day before. If the answers come slowly, plug the laptop in.
 
 **Another settings file.** If the environment variable `BRIDGE_CONFIG` names a file, the bridge and `npm run voice-check` read it in place of `config.json`. The room's tests start a bridge of their own this way.
 

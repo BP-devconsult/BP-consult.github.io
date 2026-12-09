@@ -9,6 +9,7 @@
 // real ones first run with `npm run voice-check`.
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { pieces } from '../pieces.js';
 
 const require = createRequire(import.meta.url);
 
@@ -51,36 +52,7 @@ export function loadPackages(load = require, { platform = process.platform, arch
   return loaded;
 }
 
-// Whisper takes in 30 s at a time. sherpa-onnx (v2.0.3, offline-recognizer-whisper-impl.h) hears the first 29.5 s of
-// a sound and drops the rest, so a longer message is handed over in pieces, each cut where the sound is quietest.
-const PIECE_SECONDS = 25;   // the longest piece
-const LOOK_SECONDS = 5;     // the cut is looked for in the last seconds of a piece
-const TAIL_SECONDS = 2;     // the last piece is never shorter: Whisper makes words up for scraps
-const BLOCK_SECONDS = 0.1;  // loudness is measured over this long
-
-/** Cuts a sound into pieces of at most 25 s. A sound that fits is answered as it is, not copied. */
-function pieces(samples, rate) {
-  const longest = Math.floor(PIECE_SECONDS * rate);
-  if (samples.length <= longest) return [samples];
-  const look = Math.floor(LOOK_SECONDS * rate);
-  const tail = Math.floor(TAIL_SECONDS * rate);
-  const block = Math.max(1, Math.floor(BLOCK_SECONDS * rate));
-  const cut = [];
-  let from = 0;
-  while (samples.length - from > longest) {
-    const last = Math.min(from + longest, samples.length - tail); // the latest place for this cut
-    let at = last, quietest = Infinity;
-    for (let b = last - look; b + block <= last; b += block) {
-      let energy = 0;
-      for (let i = b; i < b + block; i++) energy += samples[i] * samples[i];
-      if (energy < quietest) { quietest = energy; at = b + (block >> 1); }
-    }
-    cut.push(samples.slice(from, at));
-    from = at;
-  }
-  cut.push(samples.slice(from));
-  return cut;
-}
+// A message longer than Whisper takes in is heard in pieces, each cut where the sound is quietest (pieces.js).
 
 /**
  * @param settings  { modelsDir: the folder `npm run voice-setup` filled, threads: processor threads for each model }

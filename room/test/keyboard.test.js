@@ -1,7 +1,7 @@
 // The Quest keyboard recipe, run against a fake headset: a fake clock, a fake page box, a fake helper frame.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createKeyboard, KB_VERSION } from '../src/keyboard/recipe.js';
+import { CLOSE_CONFIRM_MS, createKeyboard, KB_VERSION } from '../src/keyboard/recipe.js';
 import { createWaits } from '../src/keyboard/waits.js';
 
 /** A room with nothing real in it. `focused` is what document.hasFocus() answers during the session. */
@@ -61,6 +61,7 @@ function questUse(w, text) {
     w.kb.frameMessage({ ev: 'text', value: typed });
   }
   w.view('visible');
+  w.advance(CLOSE_CONFIRM_MS); // the room makes sure the keyboard is really gone
   w.kb.frameMessage({ ev: 'closed', value: typed, pf: true, vis: 'visible' });
 }
 const lastReport = (w) => w.calls.reports[w.calls.reports.length - 1] || '';
@@ -81,6 +82,8 @@ test('quest path: the page box opens the keyboard, the frame box takes the typin
   for (const value of ['a', 'ab', 'abc']) w.kb.frameMessage({ ev: 'text', value });
   assert.deepEqual(w.calls.typing.at(-1), ['abc', true], 'the bar shows what is typed');
   w.view('visible');
+  assert.equal(w.posts('close'), 0, 'not at once: the keyboard may only flicker');
+  w.advance(CLOSE_CONFIRM_MS);
   assert.equal(w.posts('close'), 1, 'the frame is asked for its last word');
   assert.deepEqual(w.calls.sent, [], 'nothing is sent before the frame answered');
   w.kb.frameMessage({ ev: 'closed', value: 'abc', pf: true, vis: 'visible' });
@@ -111,6 +114,7 @@ test('fixed path: a page that stays focused keeps the typing, no handover', () =
   w.kb.boxInput('hi');
   assert.deepEqual(w.calls.typing.at(-1), ['hi', true]);
   w.view('visible');
+  w.advance(CLOSE_CONFIRM_MS);
   assert.deepEqual(w.calls.sent, ['hi']);
   const line = lastReport(w);
   assert.match(line, /Box: page box, own process yes/);
@@ -128,7 +132,7 @@ test('no frame: lost text is explained by the helper frame that did not load', (
   for (let i = 0; i < 4; i++) w.kb.boxKey(229, false); // empty key presses are all that reaches an unfocused page
   w.view('visible');
   assert.equal(w.kb.typing, true, 'the text may still be on its way');
-  w.advance(1490);
+  w.advance(CLOSE_CONFIRM_MS + 1490);
   assert.equal(w.kb.typing, true, 'the room looks for it for 1.5 s');
   w.advance(10);
   assert.equal(w.kb.typing, false);
@@ -165,13 +169,140 @@ test('closed early: closing 200 ms after it came up sends nothing and the next u
   w.view('visible-blurred');
   w.advance(200);
   w.view('visible');
-  w.advance(2000);
+  w.advance(CLOSE_CONFIRM_MS + 1500);
   assert.equal(w.posts('open'), 0, 'the handover is not started for a keyboard that is gone');
   assert.equal(w.kb.typing, false);
   assert.deepEqual(w.calls.sent, []);
   assert.match(lastNotice(w), /^Keyboard closed \| Nothing was typed\./);
   questUse(w, 'again');
   assert.deepEqual(w.calls.sent, ['again']);
+});
+
+// The headset can report the keyboard closed for a moment while it stays up (seen 2026-12-09: "view visible-blurred,
+// view visible, view visible-blurred" right after it opened). The room waits CLOSE_CONFIRM_MS before it counts a close.
+test('the room waits half a second before it counts the keyboard as closed', () => {
+  assert.equal(CLOSE_CONFIRM_MS, 500);
+});
+
+test('a flicker (up, closed, up again within 300 ms) keeps the use, and the text typed after it is sent', () => {
+  const w = setup();
+  w.kb.select(true);
+  w.view('visible-blurred');
+  w.advance(100);
+  w.view('visible'); // the flicker
+  w.advance(150);
+  w.view('visible-blurred');
+  w.advance(300);
+  assert.equal(w.posts('open'), 1, 'the handover happens as planned, 400 ms after the keyboard came up');
+  w.kb.frameMessage({ ev: 'opened', focused: true, clicked: true, pf: true, vis: 'visible' });
+  w.advance(2000);
+  assert.equal(w.kb.typing, true, 'the use goes on');
+  assert.deepEqual(w.calls.notices, [], 'no "Nothing was typed"');
+  for (const value of ['h', 'hi']) { w.kb.frameMessage({ ev: 'key', code: 229 }); w.kb.frameMessage({ ev: 'text', value }); }
+  w.view('visible'); // the real close
+  w.advance(CLOSE_CONFIRM_MS);
+  assert.equal(w.posts('close'), 1);
+  w.kb.frameMessage({ ev: 'closed', value: 'hi', pf: true, vis: 'visible' });
+  assert.deepEqual(w.calls.sent, ['hi']);
+  assert.match(lastReport(w), /view visible, view visible-blurred, keyboard back up/);
+});
+
+test('a real close still sends, 500 ms after the keyboard went', () => {
+  const w = setup();
+  w.kb.select(true);
+  w.view('visible-blurred');
+  w.advance(400);
+  w.kb.frameMessage({ ev: 'opened', focused: true, clicked: true, pf: true, vis: 'visible' });
+  w.kb.frameMessage({ ev: 'text', value: 'go' });
+  w.view('visible');
+  w.advance(CLOSE_CONFIRM_MS - 10);
+  assert.equal(w.posts('close'), 0);
+  assert.equal(w.kb.typing, true);
+  w.advance(10);
+  assert.equal(w.posts('close'), 1);
+  w.kb.frameMessage({ ev: 'closed', value: 'go', pf: true, vis: 'visible' });
+  assert.deepEqual(w.calls.sent, ['go']);
+  assert.equal(w.kb.typing, false);
+});
+
+test('a keyboard that stays closed ends the use even with no other event', () => {
+  const w = setup();
+  w.kb.select(true);
+  w.view('visible-blurred');
+  w.advance(400);
+  w.kb.frameMessage({ ev: 'opened', focused: true, clicked: true, pf: true, vis: 'visible' });
+  w.kb.frameMessage({ ev: 'text', value: 'silent' });
+  w.view('visible');
+  w.advance(CLOSE_CONFIRM_MS + 1500); // the frame never answers either
+  assert.equal(w.kb.typing, false, 'typing is never left on');
+  assert.deepEqual(w.calls.sent, ['silent']);
+});
+
+test('a trigger pull while the room makes sure the keyboard is gone is ignored', () => {
+  const w = setup();
+  w.kb.select(true);
+  w.view('visible-blurred');
+  w.advance(400);
+  w.kb.frameMessage({ ev: 'opened', focused: true, clicked: true, pf: true, vis: 'visible' });
+  w.view('visible');
+  w.advance(200);
+  w.kb.select(true);
+  assert.equal(w.focusCalls(), 1, 'no second keyboard request');
+});
+
+test('the headset menu during the wait does not keep the use open', () => {
+  const w = setup();
+  w.kb.select(true);
+  w.view('visible-blurred');
+  w.advance(400);
+  w.kb.frameMessage({ ev: 'opened', focused: true, clicked: true, pf: true, vis: 'visible' });
+  w.kb.frameMessage({ ev: 'text', value: 'menu' });
+  w.view('visible');
+  w.advance(100);
+  w.view('hidden');
+  w.advance(CLOSE_CONFIRM_MS);
+  assert.equal(w.posts('close'), 1, 'only the keyboard coming back up cancels the close');
+  w.kb.frameMessage({ ev: 'closed', value: 'menu', pf: true, vis: 'visible' });
+  assert.deepEqual(w.calls.sent, ['menu']);
+});
+
+test('a flicker at the moment of the handover: the handover comes 400 ms after the keyboard is back', () => {
+  const w = setup();
+  w.kb.select(true);
+  w.view('visible-blurred');
+  w.advance(350);
+  w.view('visible'); // still closed at +400, so the planned handover does not happen
+  w.advance(100);
+  assert.equal(w.posts('open'), 0);
+  w.view('visible-blurred');
+  w.advance(390);
+  assert.equal(w.posts('open'), 0);
+  w.advance(10);
+  assert.equal(w.posts('open'), 1, 'handed over once the keyboard was up again for 400 ms');
+  w.kb.frameMessage({ ev: 'opened', focused: true, clicked: true, pf: true, vis: 'visible' });
+  w.kb.frameMessage({ ev: 'text', value: 'late handover' });
+  w.view('visible');
+  w.advance(CLOSE_CONFIRM_MS);
+  w.kb.frameMessage({ ev: 'closed', value: 'late handover', pf: true, vis: 'visible' });
+  assert.deepEqual(w.calls.sent, ['late handover']);
+  assert.equal(w.posts('open'), 1, 'and only once');
+});
+
+test('Enter in the frame while the room waits sends at once, and the wait ends with it', () => {
+  const w = setup();
+  w.kb.select(true);
+  w.view('visible-blurred');
+  w.advance(400);
+  w.kb.frameMessage({ ev: 'opened', focused: true, clicked: true, pf: true, vis: 'visible' });
+  w.view('visible');
+  w.advance(100);
+  w.kb.frameMessage({ ev: 'done', value: 'quick' });
+  assert.deepEqual(w.calls.sent, ['quick']);
+  const reports = w.calls.reports.length;
+  w.advance(CLOSE_CONFIRM_MS + 2000);
+  assert.deepEqual(w.calls.sent, ['quick'], 'sent once');
+  assert.equal(w.calls.reports.length, reports, 'one report line for the use');
+  assert.equal(w.posts('close'), 1, 'the close from the finish only');
 });
 
 test('stray select: a select while typing or within 600 ms after the keyboard closed does nothing', () => {
@@ -184,8 +315,9 @@ test('stray select: a select while typing or within 600 ms after the keyboard cl
   w.kb.frameMessage({ ev: 'opened', focused: true, clicked: true, pf: true, vis: 'visible' });
   w.kb.frameMessage({ ev: 'text', value: 'x' });
   w.view('visible');
+  w.advance(CLOSE_CONFIRM_MS);
   w.kb.frameMessage({ ev: 'closed', value: 'x', pf: true, vis: 'visible' });
-  w.advance(590);
+  w.advance(590 - CLOSE_CONFIRM_MS);
   w.kb.select(true); // the trigger pull that pressed the check mark can still arrive here
   assert.equal(w.focusCalls(), 1, 'within 600 ms after the close');
   assert.equal(w.kb.typing, false);
@@ -210,6 +342,7 @@ test('wipe: text typed and deleted again sends nothing and does not claim lost t
   w.kb.frameMessage({ ev: 'opened', focused: true, clicked: true, pf: true, vis: 'visible' });
   for (const value of ['a', 'ab', 'abc', '']) { w.kb.frameMessage({ ev: 'key', code: 229 }); w.kb.frameMessage({ ev: 'text', value }); }
   w.view('visible');
+  w.advance(CLOSE_CONFIRM_MS);
   w.kb.frameMessage({ ev: 'closed', value: '', pf: true, vis: 'visible' });
   assert.deepEqual(w.calls.sent, []);
   assert.match(lastNotice(w), /^Keyboard closed \| Nothing was typed\. Point at the message box and pull the trigger to type\.$/);
@@ -272,6 +405,7 @@ test('a frame box that does not take over leaves the typing with the page box', 
   w.state.boxValue = 'mine';
   w.kb.boxInput('mine');
   w.view('visible');
+  w.advance(CLOSE_CONFIRM_MS);
   assert.deepEqual(w.calls.sent, ['mine']);
   assert.match(lastReport(w), /Box: page box/);
   assert.match(lastReport(w), /frame box did NOT take over 400 ms after the keyboard came up \(frame tapped no, frame page NOT focused\)/);
@@ -285,7 +419,7 @@ test('a frame that stays silent at the close still sends what arrived, 1500 ms l
   w.kb.frameMessage({ ev: 'opened', focused: true, clicked: true, pf: true, vis: 'visible' });
   w.kb.frameMessage({ ev: 'text', value: 'kept' });
   w.view('visible');
-  w.advance(1490);
+  w.advance(CLOSE_CONFIRM_MS + 1490);
   assert.deepEqual(w.calls.sent, []);
   w.advance(10);
   assert.deepEqual(w.calls.sent, ['kept']);
@@ -311,6 +445,7 @@ test('an older helper frame is named when text is lost', () => {
   w.kb.frameMessage({ ev: 'opened', focused: true, clicked: true, pf: true, vis: 'visible' });
   w.kb.frameMessage({ ev: 'key', code: 229 });
   w.view('visible');
+  w.advance(CLOSE_CONFIRM_MS);
   w.kb.frameMessage({ ev: 'closed', value: '', pf: true, vis: 'visible' });
   assert.match(lastNotice(w), /The small helper frame is an older copy \(version 1\)\. Reload this page outside VR and try again\./);
 });
@@ -325,6 +460,7 @@ test('key presses that still reach the page after the handover are counted', () 
   w.kb.frameMessage({ ev: 'opened', focused: true, clicked: true, pf: true, vis: 'visible' });
   w.kb.pageKey(); w.kb.pageKey();
   w.view('visible');
+  w.advance(CLOSE_CONFIRM_MS);
   w.kb.frameMessage({ ev: 'closed', value: '', pf: true, vis: 'visible' });
   assert.match(lastReport(w), /2 seen by the page itself/);
   assert.match(lastNotice(w), /did not reach the room/);
@@ -336,7 +472,7 @@ test('text that shows up in the page box a moment after the close is still sent'
   w.view('visible-blurred');
   w.advance(500);
   w.view('visible');
-  w.advance(300);
+  w.advance(CLOSE_CONFIRM_MS + 300);
   assert.deepEqual(w.calls.sent, []);
   w.state.boxValue = 'late'; // no input event: the room looks at the box itself
   w.advance(100);
@@ -375,6 +511,7 @@ test('the typed text is cut at 4000 characters and trimmed', () => {
   w.advance(400);
   w.kb.frameMessage({ ev: 'opened', focused: true, clicked: true, pf: true, vis: 'visible' });
   w.view('visible');
+  w.advance(CLOSE_CONFIRM_MS);
   w.kb.frameMessage({ ev: 'closed', value: '  ' + 'x'.repeat(5000), pf: true, vis: 'visible' });
   assert.equal(w.calls.sent.length, 1);
   assert.equal(w.calls.sent[0].length, 3998);
@@ -454,6 +591,138 @@ test('session end while typing closes the use and hides the boxes', () => {
   assert.deepEqual(w.calls.posts.slice(-2), [{ cmd: 'vr', on: false }, { cmd: 'close' }]);
   assert.match(lastReport(w), /Closed by: left the room\./);
   assert.deepEqual(w.calls.sent, ['half a thought'], 'what was typed is not thrown away');
+});
+
+// After the Quest's own passthrough (2026-12-09), eight keyboard uses in a row brought the keyboard up and handed over
+// to the frame, and not one key press arrived anywhere, until the person left VR and entered again.
+/** A use in which the keyboard comes up and the frame takes over, but nothing at all arrives. */
+function deadUse(w) {
+  w.kb.select(true);
+  w.view('visible-blurred');
+  w.advance(400);
+  w.kb.frameMessage({ ev: 'opened', focused: true, clicked: true, pf: true, vis: 'visible' });
+  w.view('visible');
+  w.advance(CLOSE_CONFIRM_MS);
+  w.kb.frameMessage({ ev: 'closed', value: '', pf: true, vis: 'visible' });
+}
+const LEAVE_AND_ENTER = /^Keyboard \| If you typed and nothing arrived: .*leave VR and enter again/;
+
+test('a change of the view outside a keyboard use is logged', () => {
+  const w = setup();
+  w.kb.sessionStarted(w.state.session, 'vr');
+  w.view('hidden');
+  w.view('visible-blurred');
+  w.view('visible');
+  assert.deepEqual(w.calls.reports.slice(1), ['View hidden (no keyboard use)', 'View visible-blurred (no keyboard use)', 'View visible (no keyboard use)']);
+  assert.equal(w.kb.typing, false);
+});
+
+test('after a hidden view, a use where nothing at all arrives tells how to get typing back', () => {
+  const w = setup();
+  w.kb.sessionStarted(w.state.session, 'vr');
+  w.view('hidden'); // the Quest's own passthrough, or its menu
+  w.view('visible');
+  w.advance(700);
+  deadUse(w);
+  assert.deepEqual(w.calls.sent, []);
+  assert.match(lastNotice(w), LEAVE_AND_ENTER);
+  assert.match(lastReport(w), /After view hidden\./);
+});
+
+test('after the view was blurred by something other than the keyboard, the same', () => {
+  const w = setup();
+  w.kb.sessionStarted(w.state.session, 'vr');
+  w.view('visible-blurred'); // no keyboard use is open: the headset put something over the room
+  w.view('visible');
+  w.advance(700);
+  deadUse(w);
+  assert.match(lastNotice(w), LEAVE_AND_ENTER);
+  assert.match(lastReport(w), /After view visible-blurred\./);
+});
+
+test('without such a view the same use says Nothing was typed', () => {
+  const w = setup();
+  w.kb.sessionStarted(w.state.session, 'vr');
+  deadUse(w);
+  assert.match(lastNotice(w), /^Keyboard closed \| Nothing was typed\./);
+  assert.doesNotMatch(lastReport(w), /After view/);
+});
+
+test('after a hidden view, a use that gets its text sends it with no notice', () => {
+  const w = setup();
+  w.kb.sessionStarted(w.state.session, 'vr');
+  w.view('hidden');
+  w.view('visible');
+  w.advance(700);
+  questUse(w, 'fine');
+  assert.deepEqual(w.calls.sent, ['fine']);
+  assert.deepEqual(w.calls.notices, []);
+});
+
+test('a use where keys arrive proves typing works: a later empty use says Nothing was typed again', () => {
+  const w = setup();
+  w.kb.sessionStarted(w.state.session, 'vr');
+  w.view('hidden');
+  w.view('visible');
+  w.advance(700);
+  questUse(w, 'works');
+  w.advance(700);
+  deadUse(w);
+  assert.match(lastNotice(w), /^Keyboard closed \| Nothing was typed\./);
+});
+
+test('a hidden view during a use counts too', () => {
+  const w = setup();
+  w.kb.sessionStarted(w.state.session, 'vr');
+  w.kb.select(true);
+  w.view('visible-blurred');
+  w.advance(400);
+  w.kb.frameMessage({ ev: 'opened', focused: true, clicked: true, pf: true, vis: 'visible' });
+  w.view('hidden');
+  w.view('visible');
+  w.advance(CLOSE_CONFIRM_MS);
+  w.kb.frameMessage({ ev: 'closed', value: '', pf: true, vis: 'visible' });
+  assert.match(lastNotice(w), LEAVE_AND_ENTER);
+});
+
+test('a new session forgets the hidden view', () => {
+  const w = setup();
+  w.kb.sessionStarted(w.state.session, 'vr');
+  w.view('hidden');
+  w.view('visible');
+  w.kb.sessionEnded();
+  w.kb.sessionStarted(w.state.session, 'vr');
+  w.advance(700);
+  deadUse(w);
+  assert.match(lastNotice(w), /^Keyboard closed \| Nothing was typed\./);
+});
+
+// The page asks the microphone question itself, just before VR (mic-first.js). Typing in a session that opened right
+// after that question was never tried on the headset, so the room watches it as it watches typing after passthrough.
+test('a session that opened right after the microphone question says so in its start line', () => {
+  const w = setup();
+  w.kb.sessionStarted(w.state.session, 'vr', { afterQuestion: true });
+  assert.match(w.calls.reports[0], /^Session started \(immersive-vr\) right after the microphone question\. Browser /);
+});
+
+test('in such a session, a use where nothing at all arrives tells how to get typing back', () => {
+  const w = setup();
+  w.kb.sessionStarted(w.state.session, 'vr', { afterQuestion: true });
+  deadUse(w);
+  assert.deepEqual(w.calls.sent, []);
+  assert.match(lastNotice(w), LEAVE_AND_ENTER);
+  assert.match(lastNotice(w), /microphone question/);
+  assert.match(lastReport(w), /After the microphone question\./);
+});
+
+test('in such a session, a use where keys arrive proves typing works: a later empty use says Nothing was typed', () => {
+  const w = setup();
+  w.kb.sessionStarted(w.state.session, 'vr', { afterQuestion: true });
+  questUse(w, 'works');
+  w.advance(700);
+  deadUse(w);
+  assert.match(lastNotice(w), /^Keyboard closed \| Nothing was typed\./);
+  assert.doesNotMatch(lastReport(w), /After the microphone question/);
 });
 
 test('a start that was refused leaves a line', () => {

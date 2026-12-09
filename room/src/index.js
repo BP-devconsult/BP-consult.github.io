@@ -9,9 +9,11 @@ import { createReporter } from './keyboard/report.js';
 import { createWaits } from './keyboard/waits.js';
 import { createLink } from './link.js';
 import { awake, createMic } from './mic.js';
+import { createMicFirst } from './mic-first.js';
 import { OrbSystem } from './orb-system.js';
 import { createPageUi } from './page-ui.js';
 import { PanelSystem } from './panel-system.js';
+import { applyRenderQuality, drawingReport, renderQuality } from './render-quality.js';
 import { SpaceSystem } from './space-system.js';
 import { SPACES, nextSpace, spaceNames } from './spaces.js';
 import { VoiceSystem } from './voice-system.js';
@@ -22,8 +24,12 @@ import { sessionSupport, wireSession, withoutSessionFeature } from './xr-launch.
 
 const query = new URLSearchParams(location.search);
 if (query.get('layers') === '0') withoutSessionFeature('layers');
+// Lines for the bridge's kbtest.log (keyboard/report.js): each keyboard use, and how each session draws.
+const report = createReporter(location);
 
 const world = await World.create(document.getElementById('scene-container'), projectOptions);
+// Sharp text: no foveation and a higher render scale, set before any session starts (render-quality.js).
+applyRenderQuality(world.renderer.xr, renderQuality(query));
 world.registerSystem(SpaceSystem);
 world.registerSystem(OrbSystem);
 world.registerSystem(PanelSystem);
@@ -39,7 +45,7 @@ const voiceOut = world.getSystem(VoiceSystem);
 
 const page = createPageUi({
   spaces: spaceNames.map((name) => ({ name, label: SPACES[name].label })),
-  onEnter: (kind) => session.enter(kind),
+  onEnter: (kind) => micFirst.press(kind),
   onSpace: (name) => setSpace(name),
   onFloor: () => setFloor(!spaces.floor),
   onTalk: (held) => roomVoice.hold(held),
@@ -76,6 +82,8 @@ let toldHow = false;
 const session = wireSession(world, {
   onStart(mode, xrSession) {
     page.setStatus(sessionName(mode));
+    // How sharp the session really draws: the browser may give less than the render scale that was asked for.
+    report(drawingReport(query, world.renderer.xr.getBaseLayer()));
     if (!toldHow) { toldHow = true; for (const line of HOW_TO) panel.say('Room', line); }
     // The raw events of the session, not the SDK's polled clicks: the keyboard only opens for a focus() that
     // happens inside the trigger pull itself.
@@ -85,7 +93,8 @@ const session = wireSession(world, {
       // The headset's menu is up, or the headset is off the head: nobody holds the talk button on purpose now.
       if (xrSession.visibilityState !== 'visible') roomVoice.hold(false);
     });
-    keyboard.sessionStarted(xrSession, mode);
+    // A session that opened right after the page's microphone question: the keyboard watches typing in it.
+    keyboard.sessionStarted(xrSession, mode, { afterQuestion: micFirst.answerBefore() !== null });
   },
   onEnd() {
     keyboard.sessionEnded();
@@ -93,11 +102,25 @@ const session = wireSession(world, {
     page.setStatus('Left the room');
   },
   onRefused(kind) {
-    page.setStatus(sessionName(kind) + ' did not start. Press the button again.');
-    // If the tap on the frame's button did not count as a tap on this page, this page's own buttons will.
-    page.showOwnEnterButtons(true);
+    // A tap spent on the microphone question no longer starts VR: the answer is known now, so one more press does.
+    const answer = micFirst.answerBefore();
+    page.setStatus(answer === 'granted'
+      ? `The microphone is set. Press Enter ${kind === 'ar' ? 'passthrough' : 'VR'} again.`
+      : sessionName(kind) + ' did not start. Press the button again.');
+    // If the tap on the frame's button did not count as a tap on this page, this page's own buttons will. Not after
+    // the question: that tap was only spent, the frame's button works again, and the keyboard needs the tap there.
+    if (answer === null) page.showOwnEnterButtons(true);
     keyboard.startFailed(kind);
   },
+});
+
+// The microphone question, asked in the flat page before VR (mic-first.js): Quest Browser cannot ask it inside VR.
+const micFirst = createMicFirst({
+  permissions: navigator.permissions,
+  getUserMedia: (constraints) => navigator.mediaDevices.getUserMedia(constraints),
+  busy: () => world.session != null || world.sessionRequestPending === true,
+  enter: (kind) => session.enter(kind),
+  say: (text) => page.setStatus(text),
 });
 
 // ---------- the Quest keyboard (keyboard/recipe.js tells how and why) ----------
@@ -111,7 +134,7 @@ const box = createBox(document, {
 const frame = mountKeyboardFrame({
   container: document.getElementById('ui'),
   isPresenting: () => world.session != null,
-  onEnter: (kind) => session.enter(kind),
+  onEnter: (kind) => micFirst.press(kind),
   onMessage: (message) => keyboard.frameMessage(message),
   showOwnEnterButtons: (on) => page.showOwnEnterButtons(on),
 });
@@ -128,7 +151,7 @@ const keyboard = createKeyboard({
   after: waits.after, cancel: waits.cancel, now: () => performance.now(),
   ui: { typing: (text, active) => panel.typing(text, active), notice: (title, body) => panel.notice(title, body) },
   send: (text) => deliver(text),
-  report: createReporter(location),
+  report,
 });
 // Key presses that reach this page after the frame's box took over mean the browser still sends the keyboard here.
 addEventListener('keydown', () => keyboard.pageKey(), true);

@@ -3,6 +3,7 @@
 // with `npm run voice-check` on the bridge computer.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import os from 'node:os';
 import path from 'node:path';
 import { FILES, createEngine, loadPackages } from '../speech/engines/sherpa.js';
 import { MODELS } from '../speech/models.js';
@@ -283,13 +284,35 @@ test('resolveEngine: auto without model files is none, with the reason to run vo
   assert.match(NOT_SET_UP, /npm run voice-setup/);
 });
 
+const FOUR = { parallelism: 4 }; // a processor with four threads, like the Linux laptop's
+
 test('resolveEngine: auto with all files is sherpa', () => {
-  assert.deepEqual(resolveEngine(undefined, DIR, all), { engine: 'sherpa', settings: { modelsDir: DIR, threads: 2 }, reason: '' });
-  assert.deepEqual(resolveEngine({ engine: 'auto', threads: 4 }, DIR, all), { engine: 'sherpa', settings: { modelsDir: DIR, threads: 4 }, reason: '' });
+  assert.deepEqual(resolveEngine(undefined, DIR, all, FOUR), { engine: 'sherpa', settings: { modelsDir: DIR, threads: 2 }, reason: '' });
+  assert.deepEqual(resolveEngine({ engine: 'auto', threads: 4 }, DIR, all, FOUR), { engine: 'sherpa', settings: { modelsDir: DIR, threads: 4 }, reason: '' });
 });
 
-test('resolveEngine: a thread count that makes no sense becomes 2', () => {
-  for (const threads of [0, -1, 2.5, '4', 99, null]) assert.equal(resolveEngine({ threads }, DIR, all).settings.threads, 2, String(threads));
+test('resolveEngine: the default is half the processor\'s threads, at least 2 and at most 4', () => {
+  // Measured on the PC (8 threads), on battery: 4 threads heard 15 to 18 % faster than 2, and 8 no faster than 4.
+  for (const [parallelism, threads] of [[1, 2], [2, 2], [3, 2], [4, 2], [6, 3], [8, 4], [16, 4], [64, 4]]) {
+    assert.equal(resolveEngine(undefined, DIR, all, { parallelism }).settings.threads, threads, `${parallelism} processor threads`);
+  }
+});
+
+test('resolveEngine: by default it asks this computer how many threads it has', () => {
+  const half = Math.min(4, Math.max(2, Math.floor(os.availableParallelism() / 2)));
+  assert.equal(resolveEngine(undefined, DIR, all).settings.threads, half);
+});
+
+test('resolveEngine: threads in config.json win over the default', () => {
+  assert.equal(resolveEngine({ threads: 1 }, DIR, all, { parallelism: 8 }).settings.threads, 1);
+  assert.equal(resolveEngine({ threads: 8 }, DIR, all, { parallelism: 2 }).settings.threads, 8);
+});
+
+test('resolveEngine: a thread count that makes no sense gives the default', () => {
+  for (const threads of [0, -1, 2.5, '4', 99, null]) {
+    assert.equal(resolveEngine({ threads }, DIR, all, FOUR).settings.threads, 2, String(threads));
+    assert.equal(resolveEngine({ threads }, DIR, all, { parallelism: 8 }).settings.threads, 4, String(threads));
+  }
 });
 
 test('resolveEngine: none stays none, also with all files', () => {

@@ -20,6 +20,15 @@
 
 /** kb.html says which version it is. The address carries it too, so an older saved copy is not used. */
 export const KB_VERSION = 2;
+/**
+ * The headset can report the keyboard closed for a moment while it stays up (2026-12-09: "view visible-blurred, view
+ * visible, view visible-blurred" right after it opened, and that use ended with nothing). A close counts only when
+ * the keyboard has not come back up within this long.
+ */
+export const CLOSE_CONFIRM_MS = 500;
+
+/** What the report and the notice call a session that opened right after the microphone question. */
+const AFTER_QUESTION = 'the microphone question';
 
 const stateText = (focused, visibility) => (focused ? 'focused' : 'NOT focused') + (visibility === 'visible' ? '' : ' and ' + visibility);
 const sessionType = (kind) => (kind === 'ar' ? 'immersive-ar' : 'immersive-vr');
@@ -40,6 +49,12 @@ export function createKeyboard(env) {
   const { box, doc, frame, ui, after, cancel, now } = env;
 
   let typing = false, viaFrame = false, typed = '', sawKeyboard = false, kbEvents = [], openTimer = null, closeTimer = null;
+  let confirmTimer = null; // runs while the room makes sure that a closed keyboard is really gone (CLOSE_CONFIRM_MS)
+  // What came between the room and the keyboard since the last use that worked: the headset took the view away
+  // ('view hidden', or 'view visible-blurred' outside a keyboard use: its own passthrough, its menu), or the session
+  // opened right after the microphone question (AFTER_QUESTION). After the Quest's own passthrough, keys stopped
+  // reaching the frame until the person left VR and entered again (2026-12-09). null while nothing like that happened.
+  let awayAs = null;
   let upAt = 0, useNo = 0, quietUntil = 0, probe = null;
   // Counted per keyboard use: empty key presses (code 229: a key press that carries no letter), other key presses,
   // key presses that reached the page after the frame's box took over, and text updates.
@@ -129,7 +144,7 @@ export function createKeyboard(env) {
   function finish(why) {
     if (!typing) return;
     poll();
-    typing = false; cancel(openTimer); cancel(closeTimer); closeTimer = null;
+    typing = false; cancel(openTimer); cancel(closeTimer); closeTimer = null; cancel(confirmTimer); confirmTimer = null;
     trail('close');
     const t = typed.trim(); typed = '';
     ui.typing('', false);
@@ -139,9 +154,16 @@ export function createKeyboard(env) {
     const how = (viaFrame ? 'frame box' : 'page box') + (frame.ready ? ', ' + frame.procText() : ', no frame');
     const seen = 'Closed by: ' + why + '. Box: ' + how + '. Key presses: ' + counts.empty + ' empty, ' + counts.other + ' other, ' +
       counts.page + ' seen by the page itself. Text updates: ' + counts.text + '.';
-    env.report(seen + ' Text length ' + t.length + ', keyboard seen ' + sawKeyboard + '. Events: ' + (kbEvents.join(', ') || 'none') + '. Page was ' + pageTrail.join('; '));
+    env.report(seen + ' Text length ' + t.length + ', keyboard seen ' + sawKeyboard + '. Events: ' + (kbEvents.join(', ') || 'none') + '. Page was ' + pageTrail.join('; ') +
+      (awayAs ? '. After ' + awayAs + '.' : ''));
+    const nothingArrived = !counts.empty && !counts.other && !counts.page && !counts.text;
+    const deadAfterAway = awayAs && sawKeyboard && viaFrame && nothingArrived;
+    if (!nothingArrived) awayAs = null; // keys arrived: the typing works
     if (!t) {
       if (!sawKeyboard) ui.notice('Quest keyboard', 'The keyboard did not open.\n' + seen);
+      else if (deadAfterAway) ui.notice('Keyboard', 'If you typed and nothing arrived: ' + (awayAs === AFTER_QUESTION
+        ? 'typing may not reach the room in a session that opened right after the microphone question.'
+        : 'after the headset\'s own passthrough or menu, typing can stop reaching the room.') + ' To get it back, leave VR and enter again.');
       else if ((counts.empty || counts.page) && !counts.text) ui.notice('Keyboard closed', 'The keyboard was used, but its text did not reach the room.\n' +
         (frame.present && !frame.ready ? 'The small helper frame from GitHub Pages did not load (it needs internet). Without it this browser drops the text.\n' :
           frame.ready && frame.v < KB_VERSION ? 'The small helper frame is an older copy (version ' + frame.v + '). Reload this page outside VR and try again.\n' : '') + seen);
@@ -151,17 +173,29 @@ export function createKeyboard(env) {
     env.send(t);
   }
 
+  // The keyboard has closed. The frame is asked for its final text, which arrives behind any text still on its way.
+  function keyboardGone() {
+    if (viaFrame) { frame.post({ cmd: 'close' }); closeTimer = after(1500, () => finish('keyboard closed, frame silent')); }
+    else finishWhenTextArrives('keyboard closed');
+  }
+
   /** The session's view changed: 'visible-blurred' while the keyboard is up, 'visible' when it is gone. */
   function visibility(state) {
     if (state === 'visible') quietUntil = now() + 600;
-    if (!typing) return;
+    if (state === 'hidden' || (state === 'visible-blurred' && !typing)) awayAs = awayAs || 'view ' + state;
+    if (!typing) { env.report('View ' + state + ' (no keyboard use)'); return; }
     noteEvent('view ' + state);
     trail(state === 'visible-blurred' ? 'keyboard up' : state);
     if (state === 'visible-blurred' && !sawKeyboard) { sawKeyboard = true; upAt = now(); planHandover(); }
-    if (state === 'visible' && sawKeyboard && !closeTimer) {
-      // The keyboard has closed. The frame is asked for its final text, which arrives behind any text still on its way.
-      if (viaFrame) { frame.post({ cmd: 'close' }); closeTimer = after(1500, () => finish('keyboard closed, frame silent')); }
-      else finishWhenTextArrives('keyboard closed');
+    else if (state === 'visible-blurred' && confirmTimer) {
+      // Only a flicker: the use goes on. A handover that found the keyboard gone is planned again.
+      cancel(confirmTimer); confirmTimer = null;
+      noteEvent('keyboard back up');
+      if (!viaFrame) planHandover();
+    }
+    if (state === 'visible' && sawKeyboard && !closeTimer && !confirmTimer) {
+      const use = useNo;
+      confirmTimer = after(CLOSE_CONFIRM_MS, () => { confirmTimer = null; if (typing && use === useNo) keyboardGone(); });
     }
   }
 
@@ -188,15 +222,19 @@ export function createKeyboard(env) {
     if (barHovered) open();
   }
 
-  /** A session has started. `kind` is 'vr' or 'ar'. */
-  function sessionStarted(session, kind) {
+  /**
+   * A session has started. `kind` is 'vr' or 'ar'. `afterQuestion`: it opened right after the page's microphone
+   * question (mic-first.js), with no other tap on an Enter button in between.
+   */
+  function sessionStarted(session, kind, { afterQuestion = false } = {}) {
     const type = sessionType(kind);
+    awayAs = afterQuestion ? AFTER_QUESTION : null;
     // Both text boxes are plain visible boxes for as long as the session runs, and the focus starts on the page
     // itself, not on the button that was tapped: that is how it was in the headset test that got text through.
     box.show(true);
     frame.post({ cmd: 'vr', on: true });
     doc.dropFocus();
-    env.report('Session started (' + type + '). Browser ' + env.browser() + '. Keyboard frame ' +
+    env.report('Session started (' + type + ')' + (afterQuestion ? ' right after the microphone question' : '') + '. Browser ' + env.browser() + '. Keyboard frame ' +
       (frame.ready ? 'ready (version ' + frame.v + '), clicked ' + frame.clicked + ', ' + frame.procText() : 'not loaded') + '. Page ' + pageState());
     after(2000, () => { if (env.session() === session) probeFrame('Two seconds into ' + type); });
   }

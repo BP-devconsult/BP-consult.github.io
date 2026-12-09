@@ -10,13 +10,17 @@
 //            Enter buttons, and what is typed is shown as not sent
 //   served   what the bridge hands out: the right file types, the keyboard log under any folder, and the old
 //            room under /phase1/ as it is in the project
+//   micfirst the microphone question comes in the flat page at Enter VR, before any session is asked for; once
+//            allowed, Enter VR asks nothing more; the keyboard log marks the session that opened right after the
+//            question; a start refused after the question says so, and one more press on the frame's button works
+//            (the page keeps its own Enter buttons hidden)
 //   survives what no page of ours sends: an address that cannot be read, a socket message that is not an object, a
 //            broken socket frame, one that is too large. Each is refused or dropped, and the bridge keeps running
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { openBrowser, loadRoom, enterVR, controllers, chatText, runModes, startBridge, check, sleep, PAGE, repoRoot } from './harness.mjs';
+import { openBrowser, loadRoom, enterVR, keyboardFrame, controllers, chatText, runModes, startBridge, check, sleep, PAGE, repoRoot, kbLogLength, kbLogSince } from './harness.mjs';
 import { KB_PAGES } from '../../src/keyboard/frame.js';
 
 const webDir = path.join(repoRoot, 'web');
@@ -27,6 +31,29 @@ function watchSockets() {
   window.__sockets = [];
   const Real = window.WebSocket;
   window.WebSocket = class extends Real { constructor(...a) { super(...a); window.__sockets.push(this); } };
+}
+
+/**
+ * Runs in the page before its own code: a microphone permission that the test sets (window.__mic.state, 'prompt' at
+ * first) and a microphone question that waits until the test answers it with window.__mic.answer(true or false).
+ * window.__mic.asked notes, for each question, how many session requests had been made before it.
+ */
+function stubMicrophone() {
+  if (window.top !== window) return;
+  const status = { state: 'prompt', onchange: null };
+  const mic = window.__mic = { asked: [], stopped: 0, answer: null, status };
+  mic.set = (state) => { status.state = state; if (status.onchange) status.onchange(); };
+  const query = navigator.permissions.query.bind(navigator.permissions);
+  navigator.permissions.query = (what) => (what && what.name === 'microphone' ? Promise.resolve(status) : query(what));
+  navigator.mediaDevices.getUserMedia = (constraints) => new Promise((resolve, reject) => {
+    mic.asked.push({ requestsBefore: window.__requests, constraints });
+    mic.answer = (yes) => {
+      mic.answer = null;
+      if (!yes) return reject(new DOMException('Permission denied', 'NotAllowedError'));
+      mic.set('granted');
+      resolve({ getTracks: () => [{ stop: () => { mic.stopped++; } }] });
+    };
+  });
 }
 
 /** Where GitHub Pages serves the built room (the folder the keyboard's helper frame comes from), and the file types it gives. */
@@ -172,6 +199,61 @@ const modes = {
     check('in VR, B switches to the next space and the picker follows', (await room()).space === 'night' && (await bar()).space === 'night', (await room()).space + ' / ' + (await bar()).space);
     check('no page errors', errors.length === 0, errors.slice(0, 5).join(' | '));
     return browser;
+  },
+
+  async micfirst() {
+    const status = (page) => page.evaluate(() => document.getElementById('status').textContent);
+    const mic = (page) => page.evaluate(() => ({ asked: window.__mic.asked, stopped: window.__mic.stopped, requests: window.__requests, mode: window.room.mode }));
+    const { browser, page, errors } = await openBrowser({ inject: stubMicrophone });
+    check('the room reports ready', await loadRoom(page));
+    await (await keyboardFrame(page)).click('#vr');
+    await sleep(500);
+    let now = await mic(page);
+    check('with the microphone not yet allowed, Enter VR asks for it first', now.asked.length === 1 && now.asked[0].requestsBefore === 0, JSON.stringify(now));
+    check('and the page says so', (await status(page)) === 'Allow the microphone, then the room opens.', await status(page));
+    check('no session is asked for while the question is open', now.requests === 0 && now.mode !== 'vr', JSON.stringify(now));
+    await (await keyboardFrame(page)).click('#vr');
+    await sleep(300);
+    check('a second press asks nothing more', (await mic(page)).asked.length === 1);
+    const startLines = async (from) => (await kbLogSince(from, /Session started/)).filter((line) => line.includes('Session started'));
+    let logFrom = kbLogLength();
+    await page.evaluate(() => window.__mic.answer(true));
+    await page.waitForFunction(() => window.room.mode === 'vr', { timeout: 5000 }).catch(() => {});
+    now = await mic(page);
+    check('once allowed, the room opens: one session request', now.mode === 'vr' && now.requests === 1, JSON.stringify(now));
+    check('and the question\'s microphone is closed again at once', now.stopped === 1, JSON.stringify(now));
+    let started = await startLines(logFrom);
+    check('the keyboard log says this session opened right after the microphone question', started.length === 1 && started[0].includes('Session started (immersive-vr) right after the microphone question.'), started.join(' | '));
+    await page.evaluate(() => window.room._test.world.exitXR());
+    await page.waitForFunction(() => window.room.mode !== 'vr', { timeout: 5000 }).catch(() => {});
+    await sleep(2700); // past the session control's guard against stray presses
+    logFrom = kbLogLength();
+    await (await keyboardFrame(page)).click('#vr');
+    await page.waitForFunction(() => window.room.mode === 'vr', { timeout: 5000 }).catch(() => {});
+    now = await mic(page);
+    check('the next Enter VR asks nothing and enters', now.asked.length === 1 && now.mode === 'vr' && now.requests === 2, JSON.stringify(now));
+    started = await startLines(logFrom);
+    check('and its start line does not name the question', started.length === 1 && started[0].includes('Session started (immersive-vr). '), started.join(' | '));
+    check('no page errors', errors.length === 0, errors.slice(0, 5).join(' | '));
+    await browser.close();
+
+    // The tap was spent on the question, as it can be on the headset: the start is refused, and one more press works.
+    const second = await openBrowser({ inject: stubMicrophone, failStarts: 1 });
+    check('the room reports ready', await loadRoom(second.page));
+    await (await keyboardFrame(second.page)).click('#vr');
+    await sleep(300);
+    await second.page.evaluate(() => window.__mic.answer(true));
+    await sleep(1000);
+    check('a start refused after the question says the microphone is set', (await status(second.page)) === 'The microphone is set. Press Enter VR again.', await status(second.page));
+    // The tap was spent, not lost: the frame's button works again, and the keyboard needs the tap there.
+    check('the page keeps its own Enter buttons hidden', await second.page.evaluate(() => document.getElementById('enterVR').hidden && document.getElementById('enterAR').hidden));
+    await (await keyboardFrame(second.page)).click('#vr');
+    await second.page.waitForFunction(() => window.room.mode === 'vr', { timeout: 5000 }).catch(() => {});
+    now = await mic(second.page);
+    check('one more press on the frame\'s button enters, with no second question', now.mode === 'vr' && now.asked.length === 1 && now.requests === 2, JSON.stringify(now));
+    const other = second.errors.filter((e) => !/Failed to start XR session/.test(e)); // the SDK's word on the refusal
+    check('no other page errors', other.length === 0, other.slice(0, 5).join(' | '));
+    return second.browser;
   },
 
   async demo() {

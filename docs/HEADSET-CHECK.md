@@ -2,6 +2,18 @@
 
 The things only a real Quest 3 can show. It takes about twenty minutes. When a step fails, note its number and what you saw.
 
+## Re-check after fix round 2B.1 (about ten minutes)
+
+The first check passed on 2026-12-09 with five things to fix. These five parts try only what changed. Before you start: in the repo folder on the computer, `git pull`, then restart the bridge (files in the `bridge` folder changed), and pair again with the new code. If the computer is a laptop, plug it in.
+
+- **The microphone question.** It only comes while the room's address has no answer for the microphone yet. To see it, reset the room's permissions in Quest Browser first: tap the icon left of the address and reset this site's permissions. If you cannot find that, go on with the next part. Then press Enter VR. The page asks for the microphone before VR opens and says "Allow the microphone, then the room opens." Allow it. If VR does not open by itself, the page says "The microphone is set. Press Enter VR again." Press it once more. In VR, type one message first: point at the message box, pull the trigger, type a few words and press the check mark. Typing right after the question was never tried. If nothing arrives, the panel says how to get typing back: do that and type again. Then hold A or X and talk: no question comes up.
+- **Sharp text.** In VR, read the panel. Is it sharper than at the first check? Then leave VR, put `?sharp=0` at the end of the address, reload and enter VR: that is the old look. Which one is sharper, and does the room stutter in either? If the sharp one stutters, try `?scale=1.3` in place of `?sharp=0`.
+- **Typing twice.** Type a message and press the check mark. Do it twice in a row.
+- **Typing after the headset's own passthrough.** Switch to the headset's own passthrough and back into VR, as when you found the bug, then type. If your text arrives, good. If it does not, the panel should say "If you typed and nothing arrived" and tell you to leave VR and enter again. Do that, then type once more.
+- **Answers, timed.** Hold A or X, say one short sentence, let go, and count the seconds until the orb starts to answer. Then talk for about 40 seconds and count again. At the first check it was under 5 seconds and 25 to 30 seconds, with the computer on battery.
+
+Send back: which parts worked; from "The microphone question", whether VR opened by itself and whether your first message arrived; from "Sharp text", which look is sharper and whether either stutters; from "Answers, timed", the two times and whether the computer was plugged in. The room logs every keyboard use in `bridge/kbtest.log`, which tells what the passthrough did to typing, and how sharp each session really drew.
+
 ## Before you start
 
 - On the computer, in the repo folder: `git pull`.
@@ -56,4 +68,6 @@ The things only a real Quest 3 can show. It takes about twenty minutes. When a s
 ## Switches at the end of the address
 
 - `?layers=0`: the room asks the browser for a session without the "layers" feature. Meta's SDK always offers that feature, and the first room, where typing was proven, never did. This switch is the way back if the two do not get along.
+- `?sharp=0`: the room is drawn as in the first headset check: three.js's own render scale (1) and foveation (1, its maximum). Without it the room draws with no foveation at a render scale of 1.5, for sharper text.
+- `?scale=1.3`: another render scale, from 1 to 2, with no foveation. For trying a scale on the headset without a new build; if the room stutters at 1.5, try a lower one.
 - `?kb=<address>`: only for a page opened from localhost, which is how the emulator tests run. It takes the keyboard's helper frame from that address instead of GitHub Pages.

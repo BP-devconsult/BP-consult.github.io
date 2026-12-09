@@ -2,6 +2,7 @@
 // calculation there never stops the bridge: a request then fails, the engine is started again, and typed chat goes on.
 import { fork } from 'node:child_process';
 import { createRequire } from 'node:module';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { missing } from './models.js';
@@ -30,16 +31,20 @@ const DEFAULT_LIMITS = { hearMs: 60_000, speakMs: 120_000, restartMs: 1000 };
  *     with the reason that says how to set voice up
  *   engine 'none': no voice
  *   any other value: the path of an engine module, loaded with `speech.settings` (the tests' stand-in)
- * `threads` (1 to 16, default 2) is how many processor threads each model may use.
- * @param lacking  (dir) => the model files that are not there: models.js's `missing`, or a test's stand-in
+ * `threads` (1 to 16) is how many processor threads each model may use. Unless it is set: half of this computer's
+ * threads, at least 2 and at most 4. On the PC (8 threads), on battery, 4 heard 15 to 18 % faster than 2, and 8 were
+ * no faster than 4 (2026-12-09).
+ * @param lacking      (dir) => the model files that are not there: models.js's `missing`, or a test's stand-in
+ * @param parallelism  how many threads this computer's processor runs at once
  * @returns {{ engine: string, settings: object, reason: string }}  what createSpeech takes
  */
-export function resolveEngine(speech, modelsDir, lacking = missing) {
+export function resolveEngine(speech, modelsDir, lacking = missing, { parallelism = os.availableParallelism() } = {}) {
   const wanted = (speech && speech.engine) || 'auto';
   if (wanted === 'none') return { engine: 'none', settings: {}, reason: SWITCHED_OFF };
   if (wanted !== 'auto' && wanted !== 'sherpa') return { engine: String(wanted), settings: speech.settings || {}, reason: '' };
   if (lacking(modelsDir).length > 0) return { engine: 'none', settings: {}, reason: NOT_SET_UP };
-  const threads = speech && Number.isInteger(speech.threads) && speech.threads >= 1 && speech.threads <= 16 ? speech.threads : 2;
+  const threads = speech && Number.isInteger(speech.threads) && speech.threads >= 1 && speech.threads <= 16 ? speech.threads
+    : Math.min(4, Math.max(2, Math.floor(parallelism / 2)));
   return { engine: 'sherpa', settings: { modelsDir, threads }, reason: '' };
 }
 

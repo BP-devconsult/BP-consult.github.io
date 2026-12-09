@@ -11,9 +11,12 @@
 //   refused  a start tapped in the helper frame and refused by the browser says so, the page shows its own
 //            Enter buttons, and a press there works at once
 //   nolayers with ?layers=0 the session is asked for without the "layers" feature
+//   sharp    the session draws with no foveation at render scale 1.5; ?sharp=0 gives three.js's defaults back,
+//            ?scale= tunes the scale; each session start leaves a line in the keyboard log with what was asked and
+//            the layer the browser gave
 //   link     pairing with the bridge's code, a chat there and back, the stored token after a reload, and a bridge
 //            that goes away and comes back (this run must have started the bridge: its output shows the code)
-import { startBridge, stopBridge, pairingCode, openBrowser, loadRoom, keyboardFrame, chatText, runModes, check, pixel, brightest, sleep } from './harness.mjs';
+import { startBridge, stopBridge, pairingCode, openBrowser, loadRoom, keyboardFrame, chatText, runModes, check, pixel, brightest, sleep, kbLogLength, kbLogSince } from './harness.mjs';
 import { domeFor } from '../../src/spaces.js';
 
 const near = (a, b, tol = 1e-4) => Array.isArray(a) && a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= tol);
@@ -211,6 +214,8 @@ const modes = {
     let now = await state();
     check('three quick presses make one request', now.requests === 1, JSON.stringify(now));
     check('and one VR session', now.mode === 'vr' && now.session, JSON.stringify(now));
+    const drawn = await page.evaluate(() => window.room._test.world.renderer.xr.getFoveation());
+    check('the session draws with no foveation (three.js would start at 1)', drawn === 0, String(drawn));
     const HOW_TO = 'Room: To type: point at the message box below and pull the trigger, or pinch.' +
       ' | Room: To move this panel: point at the grey bar under it and hold the trigger or a pinch. Same for the orb.' +
       ' | Room: A or X: hold and talk. B or Y: next space. Right stick: scroll.';
@@ -280,6 +285,46 @@ const modes = {
     const got = await page.evaluate(() => ({ mode: window.room.mode, optional: window.__lastInit && window.__lastInit.optionalFeatures }));
     check('the session starts', got.mode === 'vr', JSON.stringify(got));
     check('and was asked for without "layers"', Array.isArray(got.optional) && !got.optional.includes('layers') && got.optional.includes('hand-tracking'), JSON.stringify(got.optional));
+    check('no page errors', errors.length === 0, errors.slice(0, 5).join(' | '));
+    return browser;
+  },
+
+  async sharp() {
+    // The emulator draws at the page's own size whatever scale it is asked for, so the test notes the scale that
+    // three.js asks the browser for: the layer of each session, or its projection layer when "layers" is used.
+    const { browser, page, errors } = await openBrowser({
+      inject: () => {
+        window.__scales = [];
+        const Layer = window.XRWebGLLayer;
+        window.XRWebGLLayer = class extends Layer {
+          constructor(session, gl, init = {}) { window.__scales.push(init.framebufferScaleFactor); super(session, gl, init); }
+        };
+        const Binding = window.XRWebGLBinding;
+        if (Binding && Binding.prototype.createProjectionLayer) {
+          const make = Binding.prototype.createProjectionLayer;
+          Binding.prototype.createProjectionLayer = function (init = {}) { window.__scales.push(init.scaleFactor); return make.call(this, init); };
+        }
+      },
+    });
+    const enter = async (query) => {
+      check(`the room reports ready (${query || 'no switch'})`, await loadRoom(page, query));
+      const logFrom = kbLogLength();
+      await (await keyboardFrame(page)).click('#vr');
+      await sleep(1200);
+      const drawn = (await kbLogSince(logFrom, /Drawing: /)).filter((line) => line.includes('Drawing: '));
+      return { drawn, ...(await page.evaluate(() => ({ mode: window.room.mode, foveation: window.room._test.world.renderer.xr.getFoveation(), scales: window.__scales }))) };
+    };
+    // The line in the keyboard log: what was asked, and the layer the emulator gave (it draws at the page's size).
+    const logged = (got, asked) => got.drawn.length === 1 && new RegExp('\\] Drawing: ' + asked + '\\. Got (projection|WebGL) layer \\d+ x \\d+, foveation ').test(got.drawn[0]);
+    const plain = await enter('?sharp=0');
+    check('with ?sharp=0 the session starts with three.js\'s own foveation, 1, and scale, 1', plain.mode === 'vr' && plain.foveation === 1 && JSON.stringify(plain.scales) === '[1]', JSON.stringify(plain));
+    check('and the keyboard log says what was asked and what the browser gave', logged(plain, 'asked foveation 1, scale 1 \\(\\?sharp=0\\)'), plain.drawn.join(' | '));
+    const sharp = await enter('');
+    check('without it, foveation 0 and scale 1.5', sharp.mode === 'vr' && sharp.foveation === 0 && JSON.stringify(sharp.scales) === '[1.5]', JSON.stringify(sharp));
+    check('and the log says so (no switch)', logged(sharp, 'asked foveation 0, scale 1.5 \\(no switch\\)'), sharp.drawn.join(' | '));
+    const tuned = await enter('?scale=1.2');
+    check('?scale=1.2 asks for scale 1.2, with no foveation', tuned.mode === 'vr' && tuned.foveation === 0 && JSON.stringify(tuned.scales) === '[1.2]', JSON.stringify(tuned));
+    check('and the log says so (?scale=1.2)', logged(tuned, 'asked foveation 0, scale 1.2 \\(\\?scale=1\\.2\\)'), tuned.drawn.join(' | '));
     check('no page errors', errors.length === 0, errors.slice(0, 5).join(' | '));
     return browser;
   },
