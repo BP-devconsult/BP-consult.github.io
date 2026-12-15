@@ -4,7 +4,8 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createSpeech } from '../speech/index.js';
-import { spokenSamples } from './fixtures/fake-engine.js';
+import { looksRaw } from '../plain.js';
+import { spokenSamples, toneOf } from './fixtures/fake-engine.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const FAKE = path.join(here, 'fixtures', 'fake-engine.js');
@@ -43,6 +44,23 @@ test('transcribes what it is given', async (t) => {
   const { speech } = speechFor(t);
   assert.ok(await ready(speech), 'the engine gets ready');
   assert.equal(await speech.transcribe(tone(1, 48000), 48000), 'heard 1.0 s at 48000 Hz, level 0.71');
+});
+
+test('a text is spoken with the voice that was asked for', async (t) => {
+  const { speech } = speechFor(t);
+  assert.ok(await ready(speech));
+  const toneAs = async (options) => {
+    const pieces = [];
+    await speech.speak('Hello there', (pcm) => pieces.push(pcm), options).done;
+    const all = new Int16Array(pieces.reduce((n, piece) => n + piece.length, 0));
+    let at = 0;
+    for (const piece of pieces) { all.set(piece, at); at += piece.length; }
+    return toneOf(all, 22050);
+  };
+  assert.ok(Math.abs(await toneAs({ voice: 'ryan' }) - 330) < 15);
+  assert.ok(Math.abs(await toneAs({ voice: 'lessac' }) - 550) < 15);
+  assert.ok(Math.abs(await toneAs() - 440) < 15);
+  assert.ok(Math.abs(await toneAs({ voice: 'nobody' }) - 440) < 15);
 });
 
 test('says that it can hear and speak once the engine is loaded, and tells every change', async (t) => {
@@ -151,6 +169,55 @@ test('an engine that keeps stopping is left off', async (t) => {
   await assert.rejects(speech.transcribe(tone(1, 16000), 16000), /keeps stopping/i);
 });
 
+test('an engine that hangs while it loads is stopped and started again, and left off when it keeps hanging', async (t) => {
+  const { speech, lines } = speechFor(t, { settings: { loadHangs: true }, limits: { loadMs: 150, restartMs: 10 } });
+  assert.ok(await until(() => /keeps stopping/i.test(speech.state().problem), 8000), 'left off: ' + speech.state().problem);
+  assert.equal(speech.state().problem, 'The speech engine keeps stopping. Restart the bridge to try again.');
+  const stopped = lines.filter((line) => line === 'speech: the engine did not load within 150 ms, stopping it');
+  assert.ok(stopped.length >= 2, 'the log says it at least twice: ' + lines.join(' | '));
+});
+
+test('a text that was stopped while it waited never reaches the engine', async (t) => {
+  const { speech, lines } = speechFor(t, { settings: { tellTexts: true, pieceMs: 60 } });
+  assert.ok(await ready(speech));
+  const first = listen(speech, 'a'.repeat(20)); // 1 s of sound: slow enough for the others to wait behind it
+  const second = listen(speech, 'b'.repeat(30));
+  const third = listen(speech, 'c'.repeat(40));
+  second.stop();
+  await Promise.all([first.done, second.done, third.done]);
+  await sleep(50);
+  assert.deepEqual(lines.filter((l) => /fake engine speaks/.test(l)), ['speech: fake engine speaks 20 characters', 'speech: fake engine speaks 40 characters']);
+});
+
+test('no sound reaches the listener after a stop, however slow the engine is', async (t) => {
+  const { speech } = speechFor(t, { settings: { pieceMs: 60 } });
+  assert.ok(await ready(speech));
+  const got = listen(speech, 'x'.repeat(60));
+  assert.ok(await until(() => got.pieces.length === 1));
+  got.stop();
+  await sleep(400);
+  assert.equal(got.pieces.length, 1, 'the listener was called once');
+  await got.done;
+});
+
+test('sound that is already on its way when a text is stopped does not reach the listener', async (t) => {
+  const { speech } = speechFor(t, { settings: { noPauses: true } });
+  assert.ok(await ready(speech));
+  let calls = 0;
+  const speaking = speech.speak('x'.repeat(40), () => { if (++calls === 1) speaking.stop(); });
+  await speaking.done;
+  await sleep(200);
+  assert.equal(calls, 1, 'the listener was called once');
+});
+
+test('the engine\'s resampler lines stay out of the window, and its other lines reach it', async (t) => {
+  const { speech, lines } = speechFor(t, { settings: { chatter: true } });
+  assert.ok(await ready(speech));
+  assert.ok(await until(() => lines.includes('speech: fake engine still prints this')), lines.join(' | '));
+  await sleep(50);
+  assert.deepEqual(lines.filter((l) => /resampler|sample_rate/.test(l)), []);
+});
+
 test('engine none: nothing runs', async (t) => {
   const lines = [];
   const speech = createSpeech({ engine: 'none', reason: 'Voice is not set up here.', log: (l) => lines.push(l) });
@@ -172,9 +239,30 @@ test('an engine that cannot load says why, and is not started over and over', as
   await assert.rejects(speech.transcribe(tone(1, 16000), 16000), /told not to load/);
 });
 
-test('an engine module that does not exist says so', async (t) => {
-  const { speech } = speechFor(t, { engine: path.join(here, 'fixtures', 'no-such-engine.js') });
-  assert.ok(await until(() => /no-such-engine/.test(speech.state().problem)), speech.state().problem);
+test('an engine that cannot load tells the room a plain sentence and the window the reason', async (t) => {
+  const plain = speechFor(t, { settings: { loadFails: true } });
+  assert.ok(await until(() => /told not to load/.test(plain.speech.state().problem)), plain.speech.state().problem);
+  assert.equal(plain.speech.state().problem, 'the stand-in engine was told not to load', 'a plain reason is kept');
+  const raw = speechFor(t, { settings: { loadFailsRaw: true } });
+  assert.ok(await until(() => /could not load/.test(raw.speech.state().problem)), raw.speech.state().problem);
+  assert.equal(raw.speech.state().problem, 'The speech engine could not load. The bridge window on the PC says why.');
+  assert.ok(raw.lines.some((line) => line.includes("Cannot find module 'x'")), 'the log holds the raw first line: ' + raw.lines);
+});
+
+test('an engine module that does not exist: the room gets a plain sentence, and the window names the file', async (t) => {
+  const { speech, lines } = speechFor(t, { engine: path.join(here, 'fixtures', 'no-such-engine.js') });
+  const sentence = 'The speech engine could not load. The bridge window on the PC says why.';
+  assert.ok(await until(() => speech.state().problem === sentence), speech.state().problem);
+  assert.ok(lines.some((line) => line.includes('no-such-engine')), 'the log names the file: ' + lines);
+});
+
+test('a mistake inside the engine reaches the bridge with its kind', async (t) => {
+  const { speech } = speechFor(t, { settings: { hearBreaks: true } });
+  assert.ok(await ready(speech));
+  const error = await speech.transcribe(tone(1, 16000), 16000).then(() => null, (e) => e);
+  assert.ok(error, 'hearing was refused');
+  assert.match(error.message, /^TypeError: /);
+  assert.equal(looksRaw(error.message), true);
 });
 
 test('an engine that only hears', async (t) => {

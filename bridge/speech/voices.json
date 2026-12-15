@@ -1,0 +1,53 @@
+[
+  {
+    "id": "amy",
+    "name": "Amy",
+    "lang": "en-us",
+    "model": {
+      "file": "voice-en_US-amy-medium/en_US-amy-medium.onnx",
+      "url": "https://huggingface.co/csukuangfj/vits-piper-en_US-amy-medium/resolve/79936839cc9409b1a752a45c629fe21639e1c1b2/en_US-amy-medium.onnx",
+      "bytes": 63201425,
+      "sha256": "fbaa8e36d8f26fe6f3ebb65cab461e629d8b37a5b7c5fb78fb64317db73e1c25"
+    },
+    "tokens": {
+      "file": "voice-en_US-amy-medium/tokens.txt",
+      "url": "https://huggingface.co/csukuangfj/vits-piper-en_US-amy-medium/resolve/79936839cc9409b1a752a45c629fe21639e1c1b2/tokens.txt",
+      "bytes": 921,
+      "gitBlob": "82449830b618abdb4d2f1a2de38db6c322d906d4"
+    }
+  },
+  {
+    "id": "ryan",
+    "name": "Ryan",
+    "lang": "en-us",
+    "model": {
+      "file": "voice-en_US-ryan-medium/en_US-ryan-medium.onnx",
+      "url": "https://huggingface.co/csukuangfj/vits-piper-en_US-ryan-medium/resolve/2784cf0f7510312ed567a5d227bcbec28dcd661e/en_US-ryan-medium.onnx",
+      "bytes": 63201425,
+      "sha256": "8a4063318faeda9bf67f89d25b29cc4bd5fde8832422aa451a5d5d2647553081"
+    },
+    "tokens": {
+      "file": "voice-en_US-ryan-medium/tokens.txt",
+      "url": "https://huggingface.co/csukuangfj/vits-piper-en_US-ryan-medium/resolve/2784cf0f7510312ed567a5d227bcbec28dcd661e/tokens.txt",
+      "bytes": 921,
+      "gitBlob": "82449830b618abdb4d2f1a2de38db6c322d906d4"
+    }
+  },
+  {
+    "id": "lessac",
+    "name": "Lessac",
+    "lang": "en-us",
+    "model": {
+      "file": "voice-en_US-lessac-medium/en_US-lessac-medium.onnx",
+      "url": "https://huggingface.co/csukuangfj/vits-piper-en_US-lessac-medium/resolve/83f7470750b36549037551ef7007fa3b4b8697e0/en_US-lessac-medium.onnx",
+      "bytes": 63201425,
+      "sha256": "ea793a648ce0370665f99fbf891eae3b3a973565c72b08534bb5b2c04e8f2332"
+    },
+    "tokens": {
+      "file": "voice-en_US-lessac-medium/tokens.txt",
+      "url": "https://huggingface.co/csukuangfj/vits-piper-en_US-lessac-medium/resolve/83f7470750b36549037551ef7007fa3b4b8697e0/tokens.txt",
+      "bytes": 921,
+      "gitBlob": "82449830b618abdb4d2f1a2de38db6c322d906d4"
+    }
+  }
+]

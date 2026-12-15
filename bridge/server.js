@@ -140,6 +140,7 @@ if (config.lanPort > 0) {
 // what it can do, and again whenever that changes: while it loads, when it stops, when it is back.
 const voiceRooms = new Set(); // one (state) => void for each paired room
 const speechChoice = resolveEngine(config.speech, path.join(here, 'models'));
+console.log(speechChoice.engine === 'none' ? `Voice: off. ${speechChoice.reason}` : 'Voice: on. The speech engine is loading.');
 const speech = createSpeech({ ...speechChoice, log: (line) => console.log(line), onState: (state) => { for (const tell of voiceRooms) tell(state); } });
 
 wss.on('connection', (ws) => {
@@ -152,7 +153,8 @@ wss.on('connection', (ws) => {
     send({ type: 'say', agent: 'bridge', text: reply });
     voice.say('bridge', reply);
   };
-  const voice = createVoiceSession({ send, sendBinary: (data) => ws.readyState === 1 && ws.send(data), speech, onHeard: answer });
+  const voice = createVoiceSession({ send, sendBinary: (data) => ws.readyState === 1 && ws.send(data), speech, onHeard: answer,
+    voices: speechChoice.voices, log: (line) => console.log(line) });
   const authTimer = setTimeout(() => { if (!authed) ws.close(4001, 'auth timeout'); }, 30_000);
 
   // A broken frame or a message over the size limit ends that one connection (the socket library closes it).
@@ -175,7 +177,7 @@ wss.on('connection', (ws) => {
         send({ type: 'auth_failed' }); return ws.close(4003, 'auth failed');
       }
       clearTimeout(authTimer);
-      send({ type: 'ready', bridge: 'phase2b', platform: process.platform });
+      send({ type: 'ready', bridge: 'stage2c', platform: process.platform, features: ['voices'] });
       voiceRooms.add(tellVoice);
       tellVoice(speech.state());
       send({ type: 'show_text', title: 'Connected', body: `The bridge on your ${process.platform === 'win32' ? 'Windows PC' : 'Linux machine'} is connected. Type a message to test it.` });

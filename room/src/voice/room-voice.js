@@ -12,7 +12,7 @@ export const VOICE_WAIT_MS = 6000;
  * @param notice  (title, body) => void: the room's panel
  * @param now     () => milliseconds
  * @returns the talk button (hold), handlers for the link (said, heard, voiceStart, voiceAudio, voiceEnd for its
- *          `room`, bridge for its `ui.voice`) and for the orb (orbState, orbLevel: both are asked in every frame
+ *          `room`, bridge for its `ui.voice`) and for the orb (orbState, orbLevel, bubbleState: all are asked in every frame
  *          and make nothing new)
  */
 export function createRoomVoice({ talk, player, link, mic, notice, now }) {
@@ -21,11 +21,11 @@ export function createRoomVoice({ talk, player, link, mic, notice, now }) {
   let voiceDue = 0;
 
   return {
-    /** The talk button, wherever it is: A or X on a controller, or the page's own button. */
-    hold(held) {
+    /** The talk button, wherever it is. `by`: who holds it, 'controller' (A or X), 'hand' or 'page' (the page's own button). */
+    hold(held, by = 'controller') {
       if (!held) { talk.release(); return; }
       voiceDue = 0; // the press stops whatever voice was on its way
-      talk.press();
+      talk.press(by);
     },
 
     /** The bridge's answer came in writing. If the bridge speaks, its voice follows. */
@@ -53,8 +53,9 @@ export function createRoomVoice({ talk, player, link, mic, notice, now }) {
 
     /** What the bridge can do has changed, or the connection dropped (then it can do nothing). */
     bridge(state) {
-      if (!state.hear) talk.offline();
-      if (!state.speak) { voiceDue = 0; player.stop(); } // the end of a voice that was playing would never come
+      if (!state.hear) talk.offline(state.problem);
+      // The sound that is here is the start of the answer: it plays out, though the rest of it will not come.
+      if (!state.speak) { voiceDue = 0; player.finish(); }
     },
 
     /** 'listening' | 'speaking' | 'thinking' | 'idle' */
@@ -63,6 +64,16 @@ export function createRoomVoice({ talk, player, link, mic, notice, now }) {
       if (player.speaking) return 'speaking';
       // Also while the microphone is being opened: nothing is heard yet, and the orb shows that the room is busy.
       return talk.state === 'thinking' || talk.state === 'opening' || now() < voiceDue ? 'thinking' : 'idle';
+    },
+
+    /** 'idle' | 'starting' | 'listening' | 'sending' | 'answer': what the bubble at the wrist shows. While the orb speaks it rests. */
+    bubbleState() {
+      switch (talk.state) {
+        case 'listening': return 'listening';
+        case 'opening': return 'starting';
+        case 'thinking': return talk.understood ? 'answer' : 'sending';
+        default: return now() < voiceDue ? 'answer' : 'idle';
+      }
     },
 
     /** How loud the sound is that the orb shows: the person while it listens, its own voice otherwise. */

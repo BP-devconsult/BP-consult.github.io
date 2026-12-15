@@ -83,7 +83,7 @@ function instrument() {
 /** Runs in the page: notes what the panel's status line, the orb, the page's button and the player were told. */
 function watch() {
   const t = window.room._test;
-  const seen = window.__seen = { status: [], orb: [], button: [], look: {}, samples: 0, pieces: 0, loudest: 0, voices: 0 };
+  const seen = window.__seen = { status: [], orb: [], button: [], look: {}, samples: 0, pieces: 0, loudest: 0, voices: 0, firstAt: null, silentAt: null };
   const add = (list, value) => { if (list[list.length - 1] !== value) list.push(value); };
   const status = t.panel.status.bind(t.panel);
   add(seen.status, t.panel.statusText());
@@ -91,7 +91,7 @@ function watch() {
   const orbState = t.orb.stateSource || (() => t.orb.state);
   t.orb.stateSource = () => { const state = orbState(); add(seen.orb, state); return state; };
   const audio = t.player.audio.bind(t.player);
-  t.player.audio = (id, pcm) => { seen.samples += pcm.length; seen.pieces++; audio(id, pcm); };
+  t.player.audio = (id, pcm) => { seen.samples += pcm.length; seen.pieces++; if (seen.firstAt === null) seen.firstAt = performance.now(); audio(id, pcm); };
   const start = t.player.start.bind(t.player);
   t.player.start = (id, rate) => { seen.voices++; start(id, rate); };
   // How the orb is drawn in each state: the biggest and the smallest its ball was, how its glow stood to the ball
@@ -99,6 +99,7 @@ function watch() {
   let last = null;
   setInterval(() => {
     seen.loudest = Math.max(seen.loudest, t.player.level());
+    if (seen.firstAt !== null && seen.silentAt === null && !t.player.speaking) seen.silentAt = performance.now(); // when the voice was over
     const orb = [...t.orb.queries.orbs.entities][0]?.object3D;
     const core = orb && orb.getObjectByName('core');
     const glow = orb && orb.getObjectByName('glow');
@@ -295,9 +296,11 @@ const modes = {
     await page.evaluate((text) => window.room._test.deliver(text), long);
     check('the orb speaks the answer to a typed message', await until(page, () => window.room._test.player.speaking && window.__seen.samples > 0), JSON.stringify(await seen(page)));
     await sleep(400);
+    const pressedAt = Date.now();
     await set('right', 'a-button', 1);
     const silent = await until(page, () => !window.room._test.player.speaking, 300);
-    check('A pressed while the orb speaks silences it within 0.3 s', silent);
+    const took = Date.now() - pressedAt;
+    check('A pressed while the orb speaks silences it within 0.3 s', silent, silent ? 'silent after ' + took + ' ms' : 'still speaking after ' + took + ' ms');
     check('and the room listens', await until(page, () => window.room.talk.state === 'listening'), await talkState(page));
     await sleep(1200);
     const whole = spokenSamples('I heard: ' + long);
@@ -397,17 +400,22 @@ const modes = {
 
     // ---- the bridge goes away while the orb speaks ----
     const long = 'a message long enough for three seconds of the stand-in voice, which is its longest';
+    await page.evaluate(() => { Object.assign(window.__seen, { samples: 0, firstAt: null, silentAt: null }); });
     await page.evaluate((text) => window.room._test.deliver(text), long);
     check('the orb speaks the answer to a typed message', await until(page, () => window.room._test.player.speaking && window.__seen.samples > 0), JSON.stringify(await seen(page)));
     await sleep(300);
     stopBridge();
-    check('when the bridge goes away the orb falls silent', await until(page, () => !window.room._test.player.speaking, 3000), JSON.stringify(await look()));
+    check('when the bridge goes away the sound that had arrived plays to its end', await until(page, () => !window.room._test.player.speaking, 8000), JSON.stringify(await look()));
+    const cut = await seen(page);
+    const arrived = cut.samples / 22050;
+    check('the orb spoke for as long as the sound that had arrived, less 0.15 s', cut.silentAt !== null && (cut.silentAt - cut.firstAt) / 1000 >= arrived - 0.15, (cut.silentAt - cut.firstAt) / 1000 + ' s for ' + arrived + ' s');
+    check('and the voice was cut at the bridge: fewer samples arrived than the engine makes', cut.samples > 0 && cut.samples < spokenSamples(long), cut.samples + ' of ' + spokenSamples(long));
     let now = await look();
     check('and is idle, and the panel says that the bridge is offline', now.orb === 'idle' && now.panel === 'Bridge offline' && !now.voice.hear && !now.voice.speak, JSON.stringify(now));
 
     // ---- a press while the bridge is away ----
     await press('right', 'a-button', 600);
-    check('a press while the bridge is away says why nothing happens', await untilChat(page, 'Room: Voice is not set up: The room is not connected to a bridge that can hear.'), await chat());
+    check('a press while the bridge is away says why nothing happens', await untilChat(page, 'Room: Not connected: The room is not connected to a bridge that can hear.'), await chat());
     now = await look();
     check('and nothing listens', now.talk === 'idle' && (await page.evaluate(() => window.room._test.mic.on)) === false, JSON.stringify(now));
 
@@ -423,6 +431,7 @@ const modes = {
     await sleep(800);
     stopBridge();
     check('when the bridge goes away nothing keeps listening', await until(page, () => window.room.talk.state === 'idle', 3000), JSON.stringify(await look()));
+    check('and the room says that what was said did not arrive', await untilChat(page, 'Room: Connection lost: What you said did not reach the bridge. Say it again when the panel says Connected.'), await chat());
     now = await look();
     check('the orb is idle and the panel says that the bridge is offline', now.orb === 'idle' && now.panel === 'Bridge offline', JSON.stringify(now));
     await set('right', 'a-button', 0);
@@ -517,6 +526,27 @@ const modes = {
     check('a touch that the browser takes away ends the message', await until(page, () => window.room.talk.state !== 'listening', 2000), await talkState(page));
     await page.mouse.up();
     check('and it is answered too', await until(page, () => window.room.chat.entries.some((e) => e.author === 'bridge' && e.text.startsWith('I heard: heard'))), await chat());
+
+    // A window that loses focus under a finger that is still down lets go as well.
+    await until(page, () => window.room.talk.state === 'idle');
+    await page.evaluate(() => { window.room.chat.entries.length = 0; });
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    check('held once more, it listens', await until(page, () => window.room.talk.state === 'listening', 3000), await talkState(page));
+    await sleep(800);
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    check('a window that loses focus ends the message within 2 s', await until(page, () => window.room.talk.state !== 'listening', 2000), await talkState(page));
+    check('and it is answered', await until(page, () => window.room.chat.entries.some((e) => e.author === 'bridge' && e.text.startsWith('I heard: heard'))), await chat());
+    await page.mouse.up();
+
+    // A click of 100 ms is a tap: it is told how this button works.
+    await until(page, () => window.room.talk.state === 'idle');
+    await page.evaluate(() => { window.room.chat.entries.length = 0; });
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await sleep(100);
+    await page.mouse.up();
+    check('a click of 100 ms is told how the button works', await untilChat(page, 'Room: Hold to talk: Hold the button while you talk, and let go when you are done.'), await chat());
     check('no page errors', errors.length === 0, errors.slice(0, 5).join(' | '));
     return browser;
   },

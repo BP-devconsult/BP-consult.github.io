@@ -7,9 +7,14 @@ import { toInt16 } from '../src/voice/pcm.js';
 const HOLD = 'Hold to talk | Hold A or X while you talk, and let go when you are done.';
 const READY = 'Mic ready | The microphone was still starting. Hold A or X and say it again.';
 const AGAIN = 'Did not catch that | Hold A or X and say it again.';
+const HAND_HOW = 'Hold to talk | Pinch thumb and middle finger and hold while you talk. Let go when you are done.';
+const PAGE_HOW = 'Hold to talk | Hold the button while you talk, and let go when you are done.';
+const LOST_LISTENING = 'Connection lost | What you said did not reach the bridge. Say it again when the panel says Connected.';
+const LOST_WAITING = 'Connection lost | The bridge went away before it answered. Say it again when the panel says Connected.';
+const MUTED = 'Mic problem | The microphone was muted, so nothing was heard. Check that it is switched on, then say it again.';
 const NO_ANSWER = 'No answer | The bridge did not answer.';
 const MINUTE = 'Talked for a minute | That is the longest one message can be, so it was sent.';
-const NO_BRIDGE = 'Voice is not set up | The room is not connected to a bridge that can hear.';
+const NO_BRIDGE = 'Not connected | The room is not connected to a bridge that can hear.';
 const REASON = 'Voice is not set up on this computer. In the bridge folder run: npm install, then npm run voice-setup';
 const CAN = { hear: true, speak: true, problem: '' };
 
@@ -26,7 +31,9 @@ function setup({ voice = CAN, micOn = true, rate = 48000, speaking = false, star
   const gates = [];    // the microphone's answer, held back until the test gives it
   const mic = {
     on: micOn,
+    muted: false,
     onBlock: null,
+    onMute: null,
     asking: null,
     rate: () => (mic.on ? rate : 0),
     open() { // like the real one: a second open while the first is under way is the same request
@@ -174,7 +181,7 @@ test('a bridge that stopped hearing while the microphone opened is not talked to
   await t.micAnswers(true);
   assert.equal(t.talk.state, 'idle');
   assert.deepEqual(t.said(), []);
-  assert.deepEqual(t.seen.notices, ['Voice is not set up | The speech engine stopped.']);
+  assert.deepEqual(t.seen.notices, ['Voice is not ready | The speech engine stopped.']);
 });
 
 test('what the bridge says while the microphone opens does not end the press', async () => {
@@ -300,9 +307,10 @@ test('sound goes out only while listening', () => {
   assert.ok(t.sent[0].pcm instanceof Int16Array, 'as 16-bit samples');
   t.sent.length = 0;
   const during = [];
-  for (let k = 11; k <= 13; k++) { t.advance(50); during.push(t.block(k)); }
+  for (let k = 11; k <= 16; k++) { t.advance(50); during.push(t.block(k)); } // 300 ms in all: a hold, no tap
   assert.deepEqual(t.sent.map((f) => f.pcm), during.map(toInt16));
   t.talk.release();
+  assert.deepEqual(t.said(), ['talkStart 1 48000', 'talkEnd 1'], 'the release sent the message and did not take it back');
   t.sent.length = 0;
   t.advance(50);
   t.block(14);
@@ -366,6 +374,25 @@ test('sound from before the microphone was closed is never sent', async () => {
   assert.deepEqual(t.sent, []);
 });
 
+test('understood tells that the bridge has the words of the newest message', () => {
+  const t = setup();
+  assert.equal(t.talk.understood, false, 'at the start');
+  t.talk.press();
+  assert.equal(t.talk.understood, false, 'while listening');
+  t.advance(1000);
+  t.talk.release();
+  assert.equal(t.talk.state, 'thinking');
+  assert.equal(t.talk.understood, false, 'the bridge has not told the words yet');
+  t.talk.heard(1, 'hello', '');
+  assert.equal(t.talk.understood, true, 'the words are there and the answer is awaited');
+  t.talk.press();
+  assert.equal(t.talk.understood, false, 'the next press starts over');
+  t.advance(1000);
+  t.talk.release();
+  t.talk.heard(2, '', '');
+  assert.equal(t.talk.understood, false, 'no words, no answer to await');
+});
+
 // ---------- letting go ----------
 
 test('release ends the message and waits for the answer', () => {
@@ -382,6 +409,54 @@ test('a tap is taken back and explained', () => {
   assert.equal(t.talk.state, 'idle');
   assert.deepEqual(t.said(), ['talkStart 1 48000', 'talkCancel 1']);
   assert.deepEqual(t.seen.notices, [HOLD]);
+});
+
+test('a tap by hand is told how to talk by hand, and a tap on the page how the page\'s button works', () => {
+  const hand = setup();
+  hand.talk.press('hand');
+  hand.advance(MIN_TALK_MS - 1);
+  hand.talk.release();
+  assert.deepEqual(hand.seen.notices, [HAND_HOW]);
+  const page = setup();
+  page.talk.press('page');
+  page.advance(MIN_TALK_MS - 1);
+  page.talk.release();
+  assert.deepEqual(page.seen.notices, [PAGE_HOW]);
+});
+
+test('after a late microphone and after nothing understood the hint follows the one who pressed', async () => {
+  for (const [by, again] of [['hand', 'Pinch and hold, and say it again.'], ['page', 'Hold the button and say it again.']]) {
+    const late = setup({ micOn: false });
+    late.talk.press(by);
+    late.talk.release();
+    await late.micAnswers(true);
+    assert.deepEqual(late.seen.notices, ['Mic ready | The microphone was still starting. ' + again], by);
+    const none = setup();
+    none.talk.press(by);
+    none.advance(1500);
+    none.talk.release();
+    none.talk.heard(1, '', '');
+    assert.deepEqual(none.seen.notices, ['Did not catch that | ' + again], by);
+  }
+});
+
+test('a press that names nobody, or somebody the room does not know, is told as a controller\'s', () => {
+  for (const by of [undefined, 'voice', null, 'toString']) {
+    const t = setup();
+    t.talk.press(by);
+    t.advance(MIN_TALK_MS - 1);
+    t.talk.release();
+    assert.deepEqual(t.seen.notices, [HOLD], String(by));
+  }
+});
+
+test('the hint takes the newest press that was not refused as held already', () => {
+  const t = setup();
+  t.talk.press('hand');
+  t.talk.press('page'); // the page's button while the hand holds: refused
+  t.advance(MIN_TALK_MS - 1);
+  t.talk.release();
+  assert.deepEqual(t.seen.notices, [HAND_HOW]);
 });
 
 test('0.3 s is long enough for a message', () => {
@@ -462,7 +537,7 @@ test('no voice on the bridge: one notice with the bridge\'s reason, no microphon
   const t = setup({ voice: { hear: false, speak: false, problem: REASON }, micOn: false });
   t.talk.press();
   assert.equal(t.talk.state, 'idle');
-  assert.deepEqual(t.seen.notices, ['Voice is not set up | ' + REASON]);
+  assert.deepEqual(t.seen.notices, ['Voice is not ready | ' + REASON]);
   assert.deepEqual(t.log, ['player.stop'], 'no microphone, and not a word to the bridge');
   assert.deepEqual(t.seen.states, []);
   t.talk.release();
@@ -473,7 +548,7 @@ test('a bridge that speaks but cannot hear goes quiet at a press, and says why i
   const t = setup({ voice: { hear: false, speak: true, problem: 'This engine cannot hear.' }, speaking: true });
   t.talk.press();
   assert.deepEqual(t.log, ['player.stop', 'voiceStop']);
-  assert.deepEqual(t.seen.notices, ['Voice is not set up | This engine cannot hear.']);
+  assert.deepEqual(t.seen.notices, ['Voice is not ready | This engine cannot hear.']);
 });
 
 test('not connected: nothing is recorded', () => {
@@ -668,6 +743,63 @@ test('a message the bridge refuses at its start ends the listening', () => {
   assert.deepEqual(t.said(), ['talkStart 1 48000'], 'neither ended nor taken back: the bridge never took it');
 });
 
+// ---------- a microphone that is only muted ----------
+
+test('nothing understood because the microphone was muted: the room says that, and closes the microphone', () => {
+  const t = setup();
+  t.talk.press();
+  t.advance(1500);
+  t.mic.onMute(); // the track told `mute` while the room listened
+  t.talk.release();
+  t.talk.heard(1, '', '');
+  assert.deepEqual(t.seen.notices, [MUTED]);
+  assert.equal(t.talk.state, 'idle');
+  assert.ok(t.log.includes('mic.close'));
+  assert.equal(t.mic.on, false);
+});
+
+test('a mute that did not cost the words changes nothing', () => {
+  const t = setup();
+  t.talk.press();
+  t.advance(1500);
+  t.mic.onMute();
+  t.talk.release();
+  t.talk.heard(1, 'hello', '');
+  assert.deepEqual(t.seen.heard, ['hello']);
+  assert.deepEqual(t.seen.notices, []);
+  assert.ok(!t.log.includes('mic.close'));
+  assert.equal(t.mic.on, true);
+});
+
+test('a mute while nobody listens does not count for the next message', () => {
+  const t = setup();
+  t.mic.onMute();
+  t.say(1500);
+  t.talk.heard(1, '', '');
+  assert.deepEqual(t.seen.notices, [AGAIN]);
+});
+
+test('a press on a muted microphone asks for a fresh one', () => {
+  const t = setup();
+  t.mic.muted = true;
+  t.talk.press();
+  assert.deepEqual(t.log.slice(-2), ['mic.close', 'mic.open']);
+  assert.equal(t.talk.state, 'opening');
+});
+
+test('a microphone that is muted when listening starts counts as muted for that message', async () => {
+  const t = setup({ micOn: false });
+  t.talk.press();
+  t.mic.muted = true; // the new microphone came up muted
+  await t.micAnswers(true);
+  assert.equal(t.talk.state, 'listening');
+  t.advance(1500);
+  t.talk.release();
+  t.talk.heard(1, '', '');
+  assert.deepEqual(t.seen.notices, [MUTED]);
+  assert.ok(t.log.includes('mic.close'));
+});
+
 // ---------- the connection, the session, and the idle microphone ----------
 
 test('the connection dropping ends listening and waiting', () => {
@@ -680,14 +812,14 @@ test('the connection dropping ends listening and waiting', () => {
   assert.deepEqual(t.sent, []);
   t.talk.release();
   assert.deepEqual(t.said(), ['talkStart 1 48000'], 'nothing is sent into a connection that is gone');
-  assert.deepEqual(t.seen.notices, [], 'the status line tells about the connection');
+  assert.deepEqual(t.seen.notices, [LOST_LISTENING]);
 
   const waiting = setup();
   waiting.say(1500);
   waiting.talk.offline();
   assert.equal(waiting.talk.state, 'idle');
   waiting.advance(THINK_MS * 2);
-  assert.deepEqual(waiting.seen.notices, [], 'no "No answer" for a connection that dropped');
+  assert.deepEqual(waiting.seen.notices, [LOST_WAITING], 'and no "No answer" later');
 });
 
 test('the connection dropping while the microphone opens: nothing listens when it comes', async () => {
@@ -698,7 +830,30 @@ test('the connection dropping while the microphone opens: nothing listens when i
   await t.micAnswers(true);
   assert.equal(t.talk.state, 'idle');
   assert.deepEqual(t.said(), []);
-  assert.deepEqual(t.seen.notices, [], 'no hint how to talk to a bridge that is gone');
+  assert.deepEqual(t.seen.notices, [LOST_LISTENING], 'no hint how to talk to a bridge that is gone');
+});
+
+test('a bridge that stops hearing in the middle of a message says so, with its reason', () => {
+  const t = setup();
+  t.talk.press();
+  t.advance(500);
+  t.talk.offline('The speech engine stopped.');
+  assert.equal(t.talk.state, 'idle');
+  assert.deepEqual(t.seen.notices, ['Voice is not ready | What you said was not heard. The speech engine stopped.']);
+
+  const waiting = setup();
+  waiting.say(1500);
+  waiting.talk.offline('The speech engine stopped.');
+  assert.equal(waiting.talk.state, 'idle');
+  assert.deepEqual(waiting.seen.notices, [], 'the bridge tells about that message itself');
+});
+
+test('a connection that drops while nothing is said says nothing', () => {
+  const t = setup();
+  t.talk.offline();
+  t.talk.offline('The speech engine stopped.');
+  assert.deepEqual(t.seen.notices, []);
+  assert.deepEqual(t.seen.states, []);
 });
 
 test('leaving the session takes the message back and closes the microphone', () => {

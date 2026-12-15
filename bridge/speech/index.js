@@ -5,7 +5,9 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { plainProblem } from '../plain.js';
 import { missing } from './models.js';
+import { VOICES, installedVoices } from './voices.js';
 
 const WORKER = path.join(path.dirname(fileURLToPath(import.meta.url)), 'worker.js');
 const require = createRequire(import.meta.url);
@@ -19,33 +21,48 @@ const STOPPED = 'The speech engine stopped. It is starting again.';
 const KEEPS_STOPPING = 'The speech engine keeps stopping. Restart the bridge to try again.';
 const TOO_LONG = 'The speech engine took too long.';
 const CLOSED = 'The speech engine is closed.';
+/** What the room is told when the engine's own reason for not loading is not a plain sentence. */
+const NOT_LOADED = 'The speech engine could not load. The bridge window on the PC says why.';
 const CANNOT = { transcribe: 'The speech engine on this computer cannot hear.', speak: 'The speech engine on this computer cannot speak.' };
 
 /** After this many ends within a minute the engine is left off. */
 const MAX_ENDS_A_MINUTE = 5;
-const DEFAULT_LIMITS = { hearMs: 60_000, speakMs: 120_000, restartMs: 1000 };
+const DEFAULT_LIMITS = { hearMs: 60_000, speakMs: 120_000, restartMs: 1000, loadMs: 120_000 };
 
 /**
  * Which engine a bridge runs, from the `speech` entry of its config.json.
  *   engine 'auto' (the default) or 'sherpa': the real engine when all its model files are in `modelsDir`, else none,
  *     with the reason that says how to set voice up
  *   engine 'none': no voice
- *   any other value: the path of an engine module, loaded with `speech.settings` (the tests' stand-in)
+ *   any other value: the path of an engine module, loaded with `speech.settings` (the tests' stand-in). It counts as a
+ *     path only when it holds a slash or a backslash or ends in .js or .mjs: any other word is a typing mistake, and
+ *     gives no voice, with the reason that names the word
  * `threads` (1 to 16) is how many processor threads each model may use. Unless it is set: half of this computer's
  * threads, at least 2 and at most 4. On the PC (8 threads), on battery, 4 heard 15 to 18 % faster than 2, and 8 were
  * no faster than 4 (2026-12-09).
- * @param lacking      (dir) => the model files that are not there: models.js's `missing`, or a test's stand-in
+ * @param lacking      (dir, files) => the files that are not there (of the models, or of the `files` given): models.js's
+ *                     `missing`, or a test's stand-in
  * @param parallelism  how many threads this computer's processor runs at once
- * @returns {{ engine: string, settings: object, reason: string }}  what createSpeech takes
+ * @returns {{ engine, settings, reason, voices }}  what createSpeech takes, and `voices(): { id, name }[]`, the voices
+ *   that can be spoken with right now (asked anew each time: a voice fetched while the bridge runs shows up)
  */
 export function resolveEngine(speech, modelsDir, lacking = missing, { parallelism = os.availableParallelism() } = {}) {
   const wanted = (speech && speech.engine) || 'auto';
-  if (wanted === 'none') return { engine: 'none', settings: {}, reason: SWITCHED_OFF };
-  if (wanted !== 'auto' && wanted !== 'sherpa') return { engine: String(wanted), settings: speech.settings || {}, reason: '' };
-  if (lacking(modelsDir).length > 0) return { engine: 'none', settings: {}, reason: NOT_SET_UP };
+  if (wanted === 'none') return { engine: 'none', settings: {}, reason: SWITCHED_OFF, voices: () => [] };
+  if (wanted !== 'auto' && wanted !== 'sherpa') {
+    const name = String(wanted);
+    if (!/[\\/]/.test(name) && !/\.m?js$/.test(name)) {
+      return { engine: 'none', settings: {}, reason: `The bridge's config.json names a speech engine that does not exist: "${name}". Use "auto" or "none".`, voices: () => [] };
+    }
+    const settings = speech.settings || {};
+    const named = Array.isArray(settings.voices) && settings.voices.length > 0 && settings.voices.every((v) => v && typeof v.id === 'string' && v.id && typeof v.name === 'string' && v.name);
+    const voices = named ? settings.voices.map(({ id, name }) => ({ id, name })) : [{ id: 'amy', name: 'Amy' }];
+    return { engine: name, settings, reason: '', voices: () => voices.map((v) => ({ ...v })) };
+  }
+  if (lacking(modelsDir).length > 0) return { engine: 'none', settings: {}, reason: NOT_SET_UP, voices: () => [] };
   const threads = speech && Number.isInteger(speech.threads) && speech.threads >= 1 && speech.threads <= 16 ? speech.threads
     : Math.min(4, Math.max(2, Math.floor(parallelism / 2)));
-  return { engine: 'sherpa', settings: { modelsDir, threads }, reason: '' };
+  return { engine: 'sherpa', settings: { modelsDir, threads }, reason: '', voices: () => installedVoices(modelsDir, VOICES, lacking).map(({ id, name }) => ({ id, name })) };
 }
 
 /**
@@ -72,12 +89,13 @@ export function engineEnv(env = process.env, { platform = process.platform, arch
  * @param reason    what state().problem says when engine is 'none'
  * @param log       (line) => void: what the engine's process prints, and what happens to it
  * @param onState   (state) => void: called whenever state() changes
- * @param limits    { hearMs, speakMs, restartMs }: how long one request may take, and the first pause before a restart
+ * @param limits    { hearMs, speakMs, restartMs, loadMs }: how long one request may take, the first pause before a restart,
+ *                  and how long the engine may take to load
  * @param env       the engine process's environment (default: this process's, plus where the native parts lie)
  * @returns {{
  *   state(): { hear: boolean, speak: boolean, problem: string },
  *   transcribe(pcm: Int16Array, rate: number): Promise<string>,
- *   speak(text: string, onAudio: (pcm: Int16Array, rate: number) => void): { done: Promise<void>, stop(): void },
+ *   speak(text: string, onAudio: (pcm: Int16Array, rate: number) => void, options?: { voice?: string }): { done: Promise<void>, stop(): void },
  *   close(): Promise<void>,
  * }}
  */
@@ -88,6 +106,7 @@ export function createSpeech({ engine = 'none', settings = {}, reason = NOT_SET_
   let ready = false;    // it has loaded its engine
   let unusable = false; // it said that it cannot load: starting again would not help
   let closed = false;
+  let loadTimer = null; // stops an engine that does not say ready in time
   let running = null;   // the request the engine is working on
   const queue = [];     // the requests behind it
   const ends = [];      // when the process ended by itself, for the last minute
@@ -127,7 +146,8 @@ export function createSpeech({ engine = 'none', settings = {}, reason = NOT_SET_
   function fromEngine(m) {
     if (!m || typeof m !== 'object') return;
     if (m.op === 'ready') {
-      if (m.problem) { unusable = true; setState({ hear: false, speak: false, problem: String(m.problem) }); log('speech: the engine cannot load: ' + m.problem); return; }
+      clearTimeout(loadTimer);
+      if (m.problem) { unusable = true; setState({ hear: false, speak: false, problem: plainProblem(String(m.problem), NOT_LOADED) }); log('speech: the engine cannot load: ' + m.problem); return; }
       ready = true;
       setState({ hear: !!m.hear, speak: !!m.speak, problem: '' });
       log(`speech: the engine is ready (hear: ${!!m.hear}, speak: ${!!m.speak})`);
@@ -144,18 +164,23 @@ export function createSpeech({ engine = 'none', settings = {}, reason = NOT_SET_
     pump();
   }
 
+  // The three lines the real engine prints for every piece of sound that is not at 16 kHz: they say nothing a person needs.
+  const CHATTER = /Creating a resampler|^\s*(?:in_sample_rate|output_sample_rate): \d+\s*$/;
+  const tell = (line) => { if (line.trim() && !CHATTER.test(line)) log('speech: ' + line); };
+
   function printed(stream) {
     let rest = '';
     stream.setEncoding('utf8');
     stream.on('data', (text) => {
       const lines = (rest + text).split(/\r?\n/);
       rest = lines.pop();
-      for (const line of lines) if (line.trim()) log('speech: ' + line);
+      lines.forEach(tell);
     });
-    stream.on('end', () => { if (rest.trim()) log('speech: ' + rest); });
+    stream.on('end', () => tell(rest));
   }
 
   function ended(code, signal) {
+    clearTimeout(loadTimer);
     child = null;
     ready = false;
     if (closed) return;
@@ -167,7 +192,7 @@ export function createSpeech({ engine = 'none', settings = {}, reason = NOT_SET_
     log(`speech: the engine's process ended (${signal || 'code ' + code})`);
     if (ends.length >= MAX_ENDS_A_MINUTE) return setState({ hear: false, speak: false, problem: KEEPS_STOPPING });
     setState({ hear: false, speak: false, problem: STOPPED });
-    setTimeout(start, Math.min(30_000, limit.restartMs * 2 ** (ends.length - 1)));
+    setTimeout(start, limit.restartMs * 2 ** (ends.length - 1));
   }
 
   function start() {
@@ -181,6 +206,12 @@ export function createSpeech({ engine = 'none', settings = {}, reason = NOT_SET_
     gone = new Promise((done) => child.once('exit', (code, signal) => { ended(code, signal); done(); }));
     child.on('error', (e) => log('speech: ' + e.message));
     child.send({ op: 'start', engine, settings });
+    const loading = child;
+    loadTimer = setTimeout(() => {
+      // The engine does not load: take it down. Its end is counted like any other, and starts a new one.
+      log(`speech: the engine did not load within ${limit.loadMs} ms, stopping it`);
+      loading.kill('SIGKILL');
+    }, limit.loadMs);
   }
 
   /** Why a request cannot be taken right now, or '' when it can. */
@@ -207,8 +238,8 @@ export function createSpeech({ engine = 'none', settings = {}, reason = NOT_SET_
 
     transcribe(pcm, rate) { return ask('transcribe', { pcm, rate }).done; },
 
-    speak(text, onAudio) {
-      const { request, done } = ask('speak', { text: String(text) }, onAudio);
+    speak(text, onAudio, { voice } = {}) {
+      const { request, done } = ask('speak', { text: String(text), voice: typeof voice === 'string' ? voice : '' }, onAudio);
       return {
         done,
         /** Ends the text early: nothing more reaches onAudio, and `done` resolves once the engine has let go. */

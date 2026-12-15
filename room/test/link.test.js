@@ -19,7 +19,7 @@ function setup({ href = 'https://bridge.example:8788/', token = null } = {}) {
   }
   const store = new Map(token ? [[TOKEN_KEY, token]] : []);
   const storage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
-  const calls = { status: [], log: [], ask: [], connected: 0, offline: [], say: [], notice: [], env: [], voice: [], heard: [], voiceStart: [], voiceAudio: [], voiceEnd: [] };
+  const calls = { status: [], log: [], ask: [], connected: 0, offline: [], say: [], notice: [], env: [], voice: [], heard: [], voiceStart: [], voiceAudio: [], voiceEnd: [], ready: [], voices: [] };
   const timers = [];
   const u = new URL(href);
   const link = createLink({
@@ -33,6 +33,7 @@ function setup({ href = 'https://bridge.example:8788/', token = null } = {}) {
       connected: () => { calls.connected++; },
       offline: (seconds) => calls.offline.push(seconds),
       voice: (state) => calls.voice.push(state),
+      ready: (features) => calls.ready.push(features),
     },
     room: {
       say: (agent, text) => calls.say.push(agent + ': ' + text),
@@ -42,6 +43,7 @@ function setup({ href = 'https://bridge.example:8788/', token = null } = {}) {
       voiceStart: (id, rate, agent) => calls.voiceStart.push([id, rate, agent]),
       voiceAudio: (id, pcm) => calls.voiceAudio.push([id, pcm]),
       voiceEnd: (id, problem) => calls.voiceEnd.push([id, problem]),
+      voices: (list, voiceId) => calls.voices.push([list, voiceId]),
     },
     later: (ms, fn) => timers.push({ ms, fn }),
   });
@@ -381,6 +383,8 @@ test('nothing is sent before the bridge said ready', () => {
     w.link.talkEnd(1);
     w.link.talkCancel(1);
     w.link.voiceStop();
+    const voices = [w.link.voicesList(), w.link.voiceSet('ryan'), w.link.voiceSample('ryan')];
+    assert.deepEqual(voices, [false, false, false]);
     return answer;
   };
   assert.equal(all(), false, 'never connected');
@@ -391,10 +395,52 @@ test('nothing is sent before the bridge said ready', () => {
   assert.deepEqual(w.last().sent, [{ type: 'hello', token: 'tok-1' }]);
   w.last().message({ type: 'ready' });
   assert.equal(w.link.talkStart(2, 48000), true);
+  assert.equal(w.link.voicesList(), true);
   w.last().drop();
   const sentBefore = w.last().sent.length;
   assert.equal(all(), false, 'dropped');
   assert.equal(w.last().sent.length, sentBefore);
+});
+
+test('ready hands the bridge\'s features to the ui, after it reported connected', () => {
+  const w = setup({ token: 'tok-1' });
+  w.link.connect();
+  w.last().open();
+  const seenAtReady = [];
+  const push = w.calls.ready.push.bind(w.calls.ready);
+  w.calls.ready.push = (features) => { seenAtReady.push(w.calls.connected); return push(features); };
+  w.last().message({ type: 'ready', features: ['voices'] });
+  assert.deepEqual([...w.calls.ready], [['voices']]);
+  assert.deepEqual(seenAtReady, [1], 'connected had been reported by then');
+});
+
+test('an older bridge\'s ready carries no features, and the ui is told just that', () => {
+  const w = connected();
+  assert.equal(w.calls.ready.length, 1);
+  assert.equal(w.calls.ready[0], undefined);
+});
+
+test('the voices the bridge has reach the room, with the one in use', () => {
+  const w = connected();
+  const list = [{ id: 'amy', name: 'Amy' }, { id: 'ryan', name: 'Ryan' }];
+  w.last().message({ type: 'voices', voices: list, voiceId: 'ryan' });
+  assert.deepEqual(w.calls.voices, [[list, 'ryan']]);
+});
+
+test('a voices message with odd values is an empty list and no voice in use', () => {
+  const w = connected();
+  w.last().message({ type: 'voices', voices: 'x', voiceId: 5 });
+  assert.deepEqual(w.calls.voices, [[[], '']]);
+});
+
+test('voicesList, voiceSet and voiceSample send exactly these messages', () => {
+  const w = connected();
+  const before = w.last().sent.length;
+  assert.equal(w.link.voicesList(), true);
+  assert.equal(w.link.voiceSet('ryan'), true);
+  assert.equal(w.link.voiceSample('amy'), true);
+  assert.deepEqual(w.last().sent.slice(before), [{ type: 'voices_list' }, { type: 'voice_set', voiceId: 'ryan' }, { type: 'voice_sample', voiceId: 'amy' }]);
+  assert.deepEqual(w.calls.log, [], 'none of it is chat');
 });
 
 test('heard, voice_start, a sound frame and voice_end reach the room', () => {
@@ -472,7 +518,8 @@ test('a room and a ui that know nothing of voice still work', () => {
   socket.readyState = 1; socket.onopen();
   const message = (m) => socket.onmessage({ data: m instanceof ArrayBuffer ? m : JSON.stringify(m) });
   assert.doesNotThrow(() => {
-    message({ type: 'ready' });
+    message({ type: 'ready', features: ['voices'] });
+    message({ type: 'voices', voices: [{ id: 'amy', name: 'Amy' }], voiceId: 'amy' });
     message({ type: 'voice', hear: true, speak: true, problem: '' });
     message({ type: 'heard', id: 1, text: 'hi' });
     message({ type: 'voice_start', id: 1, rate: 22050, agent: 'bridge' });
@@ -489,4 +536,7 @@ test('the demo has the same functions, and they do nothing', () => {
   assert.deepEqual(link.voice, SILENT);
   assert.equal(link.talkStart(1, 48000), false);
   assert.doesNotThrow(() => { link.talkAudio(1, new Int16Array(4)); link.talkEnd(1); link.talkCancel(1); link.voiceStop(); });
+  assert.equal(link.voicesList(), false);
+  assert.equal(link.voiceSet('ryan'), false);
+  assert.equal(link.voiceSample('ryan'), false);
 });

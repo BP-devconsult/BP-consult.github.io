@@ -36,7 +36,7 @@ The `.pem` files are never committed.
 
 ## Voice
 
-With voice set up, you hold A or X in the room and talk. The bridge turns what you say into text and answers aloud. Both happen on this computer: no sound goes to any service, and nothing costs money. Without voice the bridge works as before, with typed chat only.
+With voice set up, you hold A or X in the room and talk, or pinch thumb and middle finger and hold. The bridge turns what you say into text and answers aloud. Both happen on this computer: no sound goes to any service, and nothing costs money. Without voice the bridge works as before, with typed chat only.
 
 A long message is heard in pieces of up to 15 seconds while you still hold the button, so after you let go the bridge only waits for the last piece.
 
@@ -66,13 +66,19 @@ Set it up once per computer, in the `bridge` folder:
    Heard the long text: 131 of 133 words came back (in 9.4 s)
    Stopped a long text after its first piece: the engine let go 0.6 s later
    Spoke again after the stop: 2.9 s of sound
+   Spoke as Ryan: 2.7 s of sound, made in 0.5 s
+   Heard Ryan: 9 of 9 words came back (in 0.8 s)
    Voice works on this computer: 9 of 9 words came back.
    ```
+
+   The two lines about Ryan come once for each voice besides Amy that is fetched (see `npm run voice-setup -- ryan`); with only Amy there are none.
 
    Six of the nine words are enough, and two thirds of the long text's words. If it ends with "The voice check failed.", the lines just above it say why. Where one of the later steps went wrong, its line starts with "Problem:", and the other steps are tried all the same.
 4. Restart the bridge. Its window says `speech: the engine is ready`. In the room, pair again, hold A or X and talk.
 
-If the room says "Voice is not set up", steps 1 and 2 are missing on the computer the bridge runs on.
+If the room says "Voice is not ready: Voice is not set up on this computer", steps 1 and 2 are missing on the computer the bridge runs on.
+
+**More voices.** The picker in the room's Settings window lists the voices that are on this computer. Amy comes with the setup above. To add Ryan and Lessac, run `npm run voice-setup -- ryan lessac`. Each voice is about 63 MB (a model and a small file of tokens), fetched from huggingface.co and checked against its fingerprint like the others.
 
 **Turning voice off.** In `config.json` set `"speech": { "engine": "none" }` and restart the bridge. `"engine": "auto"` turns it on again. `"threads"` (1 to 16) is how many processor threads each model may use; unless it is set, half of the computer's threads, at least 2 and at most 4.
 
@@ -84,7 +90,7 @@ The models and the two packages are never committed.
 
 ## Updating
 
-In the repo folder: `git pull`. That brings the newest room: GitHub builds it into the `web` folder after each change, so nothing is built on your computer. Restart the bridge when a file in the `bridge` folder changed, and run `npm install` there again when `package.json` changed. Since the voice loop, `npm install` also fetches the two speech packages of the "Voice" part (about 45 MB on Windows and 55 MB on Linux). If you do not want them, run `npm install --omit=optional` instead: the bridge then works as before, with typed chat only. A restarted bridge has forgotten all pairings, so pair again.
+In the repo folder: `git pull`. That brings the newest room: GitHub builds it into the `web` folder after each change, so nothing is built on your computer. Restart the bridge when a file in the `bridge` folder changed, and run `npm install` there again when `package.json` changed. A room that is newer than the running bridge says so: "Restart the bridge on the PC to finish the update." Since the voice loop, `npm install` also fetches the two speech packages of the "Voice" part (about 45 MB on Windows and 55 MB on Linux). If you do not want them, run `npm install --omit=optional` instead: the bridge then works as before, with typed chat only. A restarted bridge has forgotten all pairings, so pair again.
 
 ## What it serves
 

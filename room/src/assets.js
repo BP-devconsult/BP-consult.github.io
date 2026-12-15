@@ -10,4 +10,5 @@ export default defineAssets({
   orb: createOrb(),
   'grab-bar': createGrabBar(),
   'main-panel': panel('main-panel.uikitml', 'Chat panel'),
+  'settings-panel': panel('settings-panel.uikitml', 'Settings panel'),
 });

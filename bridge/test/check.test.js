@@ -20,13 +20,15 @@ const FAKE = path.join(here, 'fixtures', 'fake-engine.js');
  * ignoresStop: after a stop the engine goes on making the whole text (nothing of it is handed on, as the real
  * service does). leaks: sound is handed on after a stop. stopLagMs: how long an engine that does stop takes for it.
  * muteAfterStop: once a voice was stopped, the sentence makes no sound any more.
+ * heardAs: { voiceId: what the ears hear of the sentence when that voice spoke it }. muteVoices: ids of voices that make no sound.
  */
 function speechLike({
   state = { hear: true, speak: true, problem: '' }, heard = 'the quick brown fox jumps over the lazy dog', heard48, heardLong = LONG_TEXT,
   pieces = 3, longSeconds = 30, pieceMs = 100, hearMs = 0, failSpeak = null, fail48 = null, failLong = null,
-  ignoresStop = false, leaks = false, stopLagMs = 0, muteAfterStop = false,
+  ignoresStop = false, leaks = false, stopLagMs = 0, muteAfterStop = false, heardAs = {}, muteVoices = [],
 } = {}) {
-  const calls = { spoke: [], transcribed: [], stops: 0, closed: 0 };
+  const calls = { spoke: [], voices: [], transcribed: [], stops: 0, closed: 0 };
+  let lastVoice = '';
   const clock = { now: 5000 };
   const turn = () => new Promise((done) => setImmediate(done));
   let now = state;
@@ -35,12 +37,14 @@ function speechLike({
     calls, clock,
     set(next) { now = next; },
     state: () => ({ ...now }),
-    speak(text, onAudio) {
+    speak(text, onAudio, { voice = '' } = {}) {
       calls.spoke.push(text);
+      calls.voices.push(voice);
+      lastVoice = voice;
       if (failSpeak) return { done: Promise.reject(new Error(failSpeak)), stop() {} };
       const long = text === LONG_TEXT;
       if (long && failLong) return { done: Promise.reject(new Error(failLong)), stop() {} };
-      const count = long ? longSeconds : muteAfterStop && wasStopped ? 0 : pieces;
+      const count = long ? longSeconds : (muteAfterStop && wasStopped) || muteVoices.includes(voice) ? 0 : pieces;
       let stopped = false;
       const done = (async () => {
         for (let i = 0; i < count; i++) {
@@ -57,6 +61,7 @@ function speechLike({
       clock.now += hearMs;
       if (rate === HEADSET_RATE && fail48) throw new Error(fail48);
       if (pcm.length / rate > 25) return heardLong;
+      if (Object.hasOwn(heardAs, lastVoice) && rate !== HEADSET_RATE) return heardAs[lastVoice];
       return rate === HEADSET_RATE && heard48 !== undefined ? heard48 : heard;
     },
     async close() { calls.closed++; },
@@ -115,6 +120,45 @@ test('a good check tries every step once, in order, and prints a line for each',
     'Spoke again after the stop: 0.3 s of sound',
     'Voice works on this computer: 9 of 9 words came back.',
   ]);
+});
+
+const AMY_AND_RYAN = [{ id: 'amy', name: 'Amy' }, { id: 'ryan', name: 'Ryan' }];
+
+test('the check lets every other installed voice say the sentence, and hears it again', async () => {
+  const speech = speechLike({ hearMs: 800 });
+  const { code, printed, text } = await run(speech, { voices: AMY_AND_RYAN });
+  assert.equal(code, 0, text);
+  assert.deepEqual(speech.calls.voices.filter((voice) => voice), ['ryan'], 'Amy\'s turn is the first step, with the default voice');
+  assert.deepEqual(speech.calls.spoke, [SENTENCE, LONG_TEXT, LONG_TEXT, SENTENCE, SENTENCE]);
+  assert.equal(printed.filter((line) => line.startsWith('Spoke as Ryan:')).length, 1);
+  assert.equal(printed.filter((line) => line.startsWith('Heard Ryan:')).length, 1);
+  assert.equal(printed.filter((line) => /Amy/.test(line)).length, 0);
+  const after = printed.findIndex((line) => line.startsWith('Spoke again after the stop:'));
+  assert.equal(printed[after + 1], 'Spoke as Ryan: 0.3 s of sound, made in 0.3 s');
+  assert.equal(printed[after + 2], 'Heard Ryan: 9 of 9 words came back (in 0.8 s)');
+  assert.equal(printed.at(-1), 'Voice works on this computer: 9 of 9 words came back.');
+});
+
+test('a voice that is not understood fails the check, and says which voice', async () => {
+  const speech = speechLike({ heardAs: { ryan: 'the quick brown fox jumps' } });
+  const { code, printed, text } = await run(speech, { voices: AMY_AND_RYAN });
+  assert.equal(code, 1, text);
+  assert.ok(printed.includes('Problem: The voice Ryan was not understood: only 5 of 9 words came back.'), text);
+  assert.equal(printed.at(-1), 'The voice check failed.');
+});
+
+test('a voice that makes no sound fails the check, and says which voice', async () => {
+  const { code, printed, text } = await run(speechLike({ muteVoices: ['ryan'] }), { voices: AMY_AND_RYAN });
+  assert.equal(code, 1, text);
+  assert.ok(printed.includes('Problem: The voice Ryan made no sound.'), text);
+});
+
+test('no extra voices, no extra steps', async () => {
+  const speech = speechLike();
+  const { code, text } = await run(speech);
+  assert.equal(code, 0, text);
+  assert.doesNotMatch(text, /Spoke as/);
+  assert.deepEqual(speech.calls.voices.filter((voice) => voice), []);
 });
 
 test('the same sound at another rate lasts as long and keeps its shape', () => {

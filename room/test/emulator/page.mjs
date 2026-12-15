@@ -20,15 +20,23 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { openBrowser, loadRoom, enterVR, keyboardFrame, controllers, chatText, runModes, startBridge, check, sleep, PAGE, repoRoot, kbLogLength, kbLogSince } from './harness.mjs';
+import { openBrowser, loadRoom, enterVR, keyboardFrame, controllers, chatText, runModes, startBridge, check, sleep, aim, PAGE, repoRoot, kbLogLength, kbLogSince } from './harness.mjs';
 import { KB_PAGES } from '../../src/keyboard/frame.js';
 
 const webDir = path.join(repoRoot, 'web');
 
-/** Runs in the page before its own code: keeps every WebSocket the page makes in window.__sockets. */
+/**
+ * Runs in the page before its own code: keeps every WebSocket the page makes in window.__sockets, and counts the
+ * calls of getUserMedia in window.__asks.
+ */
 function watchSockets() {
   if (window.top !== window) return;
   window.__sockets = [];
+  window.__asks = 0;
+  if (navigator.mediaDevices) {
+    const ask = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = (...a) => { window.__asks++; return ask(...a); };
+  }
   const Real = window.WebSocket;
   window.WebSocket = class extends Real { constructor(...a) { super(...a); window.__sockets.push(this); } };
 }
@@ -189,14 +197,19 @@ const modes = {
     await sleep(300);
     now = await bar();
     const said = await chatText(page);
-    check('held with no bridge that can hear, the talk button says why nothing happens', said.includes('Room: Voice is not set up: The room is not connected to a bridge that can hear.'), said);
+    check('held with no bridge that can hear, the talk button says why nothing happens', said.includes('Room: Not connected: The room is not connected to a bridge that can hear.'), said);
     check('and stays as it was, with the microphone closed', now.mic === 'Hold to talk' && (await room()).mic === false, JSON.stringify(now));
 
-    // ---- in VR the controller buttons change the same things ----
+    // ---- in VR the Settings window changes the same things ----
     await enterVR(page);
-    const { press } = controllers(page);
-    await press('right', 'b-button');
-    check('in VR, B switches to the next space and the picker follows', (await room()).space === 'night' && (await bar()).space === 'night', (await room()).space + ' / ' + (await bar()).space);
+    const { set } = controllers(page);
+    await page.evaluate(() => window.room.settings.open());
+    await sleep(500);
+    await aim(page, 'right', await page.evaluate(() => window.room._test.settings.where('st-space-5')));
+    await sleep(300);
+    await set('right', 'trigger', 1); await sleep(150); await set('right', 'trigger', 0);
+    await sleep(300);
+    check('in VR, a space picked in Settings changes the room and the page\'s picker follows', (await room()).space === 'night' && (await bar()).space === 'night', (await room()).space + ' / ' + (await bar()).space);
     check('no page errors', errors.length === 0, errors.slice(0, 5).join(' | '));
     return browser;
   },
@@ -285,6 +298,7 @@ const modes = {
     await page.click('#enterVR');
     await page.waitForFunction(() => window.room.mode === 'vr', { timeout: 5000 }).catch(() => {});
     check('Enter VR on the page starts a session', (await page.evaluate(() => window.room.mode)) === 'vr');
+    check('the demo never asked for the microphone', (await page.evaluate(() => window.__asks)) === 0, String(await page.evaluate(() => window.__asks)));
     await sleep(1200); // the controllers and their models arrive
     const sent = await page.evaluate(() => window.room._test.deliver('hello from the demo'));
     const talk = await chatText(page);

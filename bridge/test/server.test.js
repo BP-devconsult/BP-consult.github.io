@@ -11,7 +11,7 @@ import WebSocket from 'ws';
 import { NOT_SET_UP } from '../speech/index.js';
 import { missing } from '../speech/models.js';
 import { frame, readFrame } from '../speech/pcm.js';
-import { spokenSamples } from './fixtures/fake-engine.js';
+import { spokenSamples, toneOf } from './fixtures/fake-engine.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const FAKE = path.join(here, 'fixtures', 'fake-engine.js');
@@ -71,11 +71,22 @@ function tone(seconds, rate) {
 test('after pairing the room is told that voice works', async (t) => {
   const b = await bridge(t, { speech: { engine: FAKE } });
   const r = await paired(t, b);
-  assert.equal(r.messages.find((m) => m.type === 'ready').bridge, 'phase2b');
+  const ready = r.messages.find((m) => m.type === 'ready');
+  assert.equal(ready.bridge, 'stage2c');
+  assert.deepEqual(ready.features, ['voices']);
   assert.ok(await r.wait(voiceWorks), JSON.stringify(r.messages));
   assert.ok(r.all.indexOf('voice') > r.all.indexOf('ready'), 'voice is told after ready: ' + r.all);
   const first = r.messages.find((m) => m.type === 'voice');
   assert.deepEqual(Object.keys(first).sort(), ['hear', 'problem', 'speak', 'type']);
+});
+
+test('the bridge window says at its start whether voice is on', async (t) => {
+  const on = await bridge(t, { speech: { engine: FAKE } });
+  assert.match(on.out(), /^Voice: on\. The speech engine is loading\.$/m);
+  const off = await bridge(t, { speech: { engine: 'none' } });
+  assert.match(off.out(), /^Voice: off\. Voice is switched off in the bridge's config\.json\.$/m);
+  const typo = await bridge(t, { speech: { engine: 'sherpaa' } });
+  assert.match(typo.out(), /^Voice: off\. The bridge's config\.json names a speech engine that does not exist: "sherpaa"\. Use "auto" or "none"\.$/m);
 });
 
 test('a spoken message comes back as text, as an answer, and as sound', async (t) => {
@@ -95,6 +106,20 @@ test('a spoken message comes back as text, as an answer, and as sound', async (t
   const order = r.all.filter((type) => ['heard', 'say', 'voice_start', 'frame', 'voice_end'].includes(type));
   assert.deepEqual([...new Set(order)], ['heard', 'say', 'voice_start', 'frame', 'voice_end'], 'in this order: ' + order);
   assert.equal(order[order.length - 1], 'voice_end');
+});
+
+test('a mistake inside the engine never reaches the room in the system\'s words', async (t) => {
+  const b = await bridge(t, { speech: { engine: FAKE, settings: { hearBreaks: true } } });
+  const r = await paired(t, b);
+  assert.ok(await r.wait(voiceWorks));
+  const sound = tone(1, 16000);
+  r.send({ type: 'talk_start', id: 5, rate: 16000 });
+  for (let i = 0; i < 10; i++) r.ws.send(frame(5, sound.subarray(i * 1600, (i + 1) * 1600)));
+  r.send({ type: 'talk_end', id: 5 });
+  const heard = await r.wait((m) => m.type === 'heard');
+  assert.ok(heard, 'the talk was answered: ' + JSON.stringify(r.messages));
+  assert.equal(heard.problem, 'The bridge could not hear that. Say it again.');
+  assert.ok(await until(() => b.out().split('\n').some((line) => line.includes('TypeError'))), 'the window holds the kind: ' + b.out());
 });
 
 test('a typed message is answered aloud too', async (t) => {
@@ -196,4 +221,50 @@ test('the engine stopping is told to every room, typed chat goes on, and voice c
   const backAt = (list) => list.findIndex(down) < list.findLastIndex(voiceWorks);
   assert.ok(await until(() => backAt(r.messages) && backAt(other.messages)), 'voice works again after the engine was started anew');
   assert.ok(b.alive());
+});
+
+const TWO_VOICES = { engine: FAKE, settings: { voices: [{ id: 'amy', name: 'Amy' }, { id: 'ryan', name: 'Ryan' }] } };
+
+test('a room lists, samples and picks a voice over the socket', async (t) => {
+  const b = await bridge(t, { speech: TWO_VOICES });
+  const r = await paired(t, b);
+  assert.ok(await r.wait(voiceWorks));
+  r.send({ type: 'voices_list' });
+  assert.deepEqual(await r.wait((m) => m.type === 'voices'), { type: 'voices', voices: [{ id: 'amy', name: 'Amy' }, { id: 'ryan', name: 'Ryan' }], voiceId: 'amy' });
+  r.send({ type: 'voice_sample', voiceId: 'ryan' });
+  const start = await r.wait((m) => m.type === 'voice_start');
+  assert.equal(start.agent, 'sample');
+  assert.ok(await r.wait((m) => m.type === 'voice_end'));
+  const heard = (id) => { const pcm = r.frames.map((d) => readFrame(d)).filter((f) => f && f.id === id).map((f) => f.pcm); const all = new Int16Array(pcm.reduce((n, p) => n + p.length, 0)); let at = 0; for (const p of pcm) { all.set(p, at); at += p.length; } return all; };
+  assert.ok(Math.abs(toneOf(heard(start.id), start.rate) - 330) < 15, 'the sample is in Ryan\'s voice');
+  r.send({ type: 'voice_set', voiceId: 'ryan' });
+  assert.ok(await r.wait((m) => m.type === 'voices' && m.voiceId === 'ryan'));
+  r.send({ type: 'chat', text: 'hello there' });
+  const answer = await r.wait((m) => m.type === 'voice_start' && m.agent === 'bridge');
+  assert.ok(await r.wait((m) => m.type === 'voice_end' && m.id === answer.id));
+  assert.ok(Math.abs(toneOf(heard(answer.id), answer.rate) - 330) < 15, 'the answer is in Ryan\'s voice');
+});
+
+test('the bridge window never shows what was typed, a pairing code that was tried, or a token', async (t) => {
+  const b = await bridge(t, { speech: TWO_VOICES });
+  const wrong = room(t, b.port);
+  await wrong.open;
+  wrong.send({ type: 'pair', code: 'WRONG-CODE-12' });
+  assert.ok(await wrong.wait((m) => m.type === 'auth_failed'));
+  const second = room(t, b.port);
+  await second.open;
+  second.send({ type: 'pair', code: b.code() });
+  const token = (await second.wait((m) => m.type === 'paired')).token;
+  assert.ok(await second.wait(voiceWorks));
+  const text = 'canary 7f3a91 walnut-harbor-secret';
+  second.send({ type: 'chat', text });
+  assert.ok(await second.wait((m) => m.type === 'voice_end'));
+  const third = room(t, b.port);
+  await third.open;
+  third.send({ type: 'hello', token });
+  assert.ok(await third.wait((m) => m.type === 'ready'));
+  await sleep(200);
+  const shown = b.out();
+  const forbidden = [...text.split(/[^A-Za-z0-9]+/).filter((w) => w.length > 5), text, 'WRONG-CODE-12', token];
+  for (const word of forbidden) assert.ok(!shown.includes(word), `the window shows ${word === token ? 'the token' : word}`);
 });

@@ -2,10 +2,10 @@
 // in front of the BUILT room (web/). Nothing here is shipped to the headset.
 import puppeteer from 'puppeteer-core';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { removeTempFolders, tempFolder } from './temp.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const repoRoot = path.resolve(here, '..', '..', '..');
@@ -57,7 +57,7 @@ export async function startBridge(options = bridgeOptions) {
   if (await healthy()) throw new Error(`A bridge already answers at ${PAGE}. Stop it first: these tests start their own.`);
   const env = { ...process.env };
   if (options.config) {
-    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'room-bridge-')), 'config.json');
+    const file = path.join(tempFolder('room-bridge-'), 'config.json');
     fs.writeFileSync(file, JSON.stringify({ port: PORT, host: '127.0.0.1', ...options.config }));
     env.BRIDGE_CONFIG = file;
   }
@@ -76,18 +76,29 @@ export function stopBridge() { if (bridge) { bridge.kill(); bridge = null; } }
 
 const iwerSource = fs.readFileSync(path.join(here, '..', '..', 'node_modules', 'iwer', 'build', 'iwer.min.js'), 'utf8');
 
+const browsers = []; // every browser openBrowser started, closed at the end if a mode left it open
+
+/** Closes the browsers that are still open and removes the temporary folders of this run. */
+async function cleanUp() {
+  for (const browser of browsers.splice(0)) await browser.close().catch(() => {});
+  removeTempFolders();
+}
+
 /**
  * Opens headless Chrome with the emulator installed in the top page before the room's own code runs.
  * options.inject(extra) may add its own page script (a model of the Quest keyboard, for example).
  */
 export async function openBrowser({ inject = null, injectArg = null, slowStart = 0, failStarts = 0, media = false } = {}) {
-  const args = ['--no-sandbox', '--no-proxy-server', '--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-certificate-errors'];
+  // Every outside address is blocked (rule X-8): only the two local names answer, anything else fails at once with
+  // net::ERR_NAME_NOT_RESOLVED. The switch holds spaces, so it is one element here, never part of CHROME_ARGS.
+  const args = ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost', '--no-sandbox', '--no-proxy-server', '--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-certificate-errors'];
   // media: true gives the page Chrome's stand-in microphone (a beep twice a second) without a permission question;
   // a path to a .wav file makes that file the microphone's sound, played over and over.
   if (media) args.push('--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream');
   if (typeof media === 'string') args.push('--use-file-for-fake-audio-capture=' + media);
   args.push(...(process.env.CHROME_ARGS || '').split(' ').filter(Boolean));
-  const browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', args });
+  const browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', args, pipe: true }); // pipe: the browser ends with this process, also when it is killed outright
+  browsers.push(browser);
   // As on a headset where the room's address was given the microphone before: Enter VR asks no question first
   // (mic-first.js). page.mjs's micfirst mode brings the question back with a page script of its own.
   await browser.defaultBrowserContext().setPermission(PAGE, { permission: { name: 'microphone' }, state: 'granted' });
@@ -177,6 +188,47 @@ export function controllers(page) {
   return { set, press, stick };
 }
 
+/**
+ * Puts the controller (or, with `hands`, the tracked hand) of `side` `from` meters from `point` ([x, y, z] in the room),
+ * on the straight way from the point to the head (`window.__dev.position`), pointing at the point. A controller's and a
+ * hand's ray leave along their own -Z.
+ */
+export function aim(page, side, point, { hands = false, from = 0.5 } = {}) {
+  return page.evaluate((side, point, hands, from) => {
+    const head = window.__dev.position;
+    const d = [head.x - point[0], head.y - point[1], head.z - point[2]];
+    const length = Math.hypot(...d) || 1;
+    const back = d.map((v) => v / length); // from the point towards the head
+    // The turn that takes -Z to the way from the head to the point, which is -back: no roll.
+    const from3 = [0, 0, -1], to = back.map((v) => -v);
+    const dot = from3[0] * to[0] + from3[1] * to[1] + from3[2] * to[2];
+    let q;
+    if (dot < -0.999999) q = [0, 1, 0, 0];
+    else {
+      const axis = [from3[1] * to[2] - from3[2] * to[1], from3[2] * to[0] - from3[0] * to[2], from3[0] * to[1] - from3[1] * to[0]];
+      q = [axis[0], axis[1], axis[2], 1 + dot];
+      const n = Math.hypot(...q);
+      q = q.map((v) => v / n);
+    }
+    const device = hands ? window.__dev.hands[side] : window.__dev.controllers[side];
+    device.position.set(point[0] + back[0] * from, point[1] + back[1] * from, point[2] + back[2] * from);
+    device.quaternion.set(q[0], q[1], q[2], q[3]);
+  }, side, point, hands, from);
+}
+
+/** Where a controller (or hand) is and where it points: turn (left is positive), tilt up and roll, in degrees. */
+export function place(page, hand, at, { turn = 0, up = 0, roll = 0 } = {}) {
+  return page.evaluate((hand, at, turn, up, roll) => {
+    const c = window.__dev.controllers[hand];
+    const half = (deg) => (deg * Math.PI) / 360;
+    // yaw, then pitch, then roll, each about the controller's own axis
+    const [cy, sy, cx, sx, cz, sz] = [Math.cos(half(turn)), Math.sin(half(turn)), Math.cos(half(up)), Math.sin(half(up)), Math.cos(half(roll)), Math.sin(half(roll))];
+    const q = { x: cy * sx * cz + sy * cx * sz, y: sy * cx * cz - cy * sx * sz, z: cy * cx * sz - sy * sx * cz, w: cy * cx * cz + sy * sx * sz };
+    c.position.set(at[0], at[1], at[2]);
+    c.quaternion.set(q.x, q.y, q.z, q.w);
+  }, hand, at, turn, up, roll);
+}
+
 /** The conversation as "author: text | author: text". A long text fills several rows of the panel; here it is one again. */
 export const chatText = (page) => page.evaluate(() => window.room.chat.entries.reduce((all, e) => all + (e.cont ? ' ' + e.text : (all ? ' | ' : '') + e.author + ': ' + e.text), ''));
 
@@ -195,7 +247,7 @@ export function voiceFile() {
   head.write('fmt ', 12); head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22);
   head.writeUInt32LE(rate, 24); head.writeUInt32LE(rate * 2, 28); head.writeUInt16LE(2, 32); head.writeUInt16LE(16, 34);
   head.write('data', 36); head.writeUInt32LE(data.length, 40);
-  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'room-mic-')), 'voice.wav');
+  const file = path.join(tempFolder('room-mic-'), 'voice.wav');
   fs.writeFileSync(file, Buffer.concat([head, data]));
   return file;
 }
@@ -245,8 +297,8 @@ export async function runModes(title, modes, bridgeOptions = {}) {
   const asked = process.argv.slice(2);
   const list = asked.length ? asked : Object.keys(modes);
   const unknown = list.filter((m) => !modes[m]);
-  if (unknown.length) { console.error('Unknown mode: ' + unknown.join(', ') + '. Modes: ' + Object.keys(modes).join(', ')); process.exit(2); }
-  try { await startBridge(bridgeOptions); } catch (e) { console.error('FAILED: ' + (e.message || e)); process.exit(2); }
+  if (unknown.length) { console.error('Unknown mode: ' + unknown.join(', ') + '. Modes: ' + Object.keys(modes).join(', ')); await cleanUp(); process.exit(2); }
+  try { await startBridge(bridgeOptions); } catch (e) { console.error('FAILED: ' + (e.message || e)); stopBridge(); await cleanUp(); process.exit(2); }
   for (const mode of list) {
     console.log(title + ' emulator test: ' + mode);
     let browser = null;
@@ -259,6 +311,7 @@ export async function runModes(title, modes, bridgeOptions = {}) {
 
 export async function finish() {
   stopBridge();
+  await cleanUp();
   const bad = failed();
   console.log(bad.length ? `\nFAILED: ${bad.length} check(s): ${bad.join('; ')}` : '\nPASS');
   process.exit(bad.length ? 1 : 0);

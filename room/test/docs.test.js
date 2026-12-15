@@ -43,16 +43,17 @@ test('the headset check says what to do when typing fails and what to send back'
   assert.match(text, /kbtest3\.html/);
 });
 
-test('the headset check carries what the build side could not test and what changed since phase 1', () => {
+test('the headset check carries what the build side could not test and what is new in this stage', () => {
   const text = headsetCheck();
   for (const [what, pattern] of [
     ['the floor against the lower edge of the panel', /floor[^.]*lower edge|lower edge[^.]*floor/i],
-    ['grabbing is the trigger or a pinch, no longer the grip', /grip/i],
-    ['no walking with the thumbstick any more', /walk/i],
-    ['where the old room is', /`phase1\/`/],
-    ['the microphone question inside VR', /microphone/i],
+    ['the microphone question before VR', /asks for the microphone first/i],
     ['sharp text', /sharp/i],
     ['pairing again after the bridge restart', /pair/i],
+    ['B or Y opens the Settings window', /B or Y opens the Settings window/],
+    ['the talk pinch is thumb and middle finger', /thumb and middle finger/i],
+    ['a tilted window stays at the same angle', /same angle/i],
+    ['an older bridge is told to be restarted', /"Restart the bridge on the PC to finish the update\."/],
   ]) assert.match(text, pattern, what);
 });
 
@@ -64,7 +65,7 @@ test('the bridge README sends the reader to the headset check', () => {
 // is a suite nobody runs.
 test('npm run test:emulator runs every emulator suite', () => {
   const run = JSON.parse(read('package.json')).scripts['test:emulator'];
-  const tools = ['harness.mjs', 'shot.mjs']; // shared parts, and the picture taker: not suites
+  const tools = ['harness.mjs', 'shot.mjs', 'temp.mjs']; // shared parts, and the picture taker: not suites
   const suites = fs.readdirSync(path.join(roomDir, 'test', 'emulator')).filter((name) => name.endsWith('.mjs') && !tools.includes(name));
   assert.ok(suites.length >= 5, 'the suites are found: ' + suites.join(', '));
   for (const name of suites) assert.ok(run.split(' && ').includes('node test/emulator/' + name), name + ' is run by: ' + run);
@@ -77,27 +78,25 @@ const design = () => read('..', 'docs', 'DESIGN.md');
 
 test('the headset check tells how to talk and what to send back about it', () => {
   const text = headsetCheck();
-  assert.match(text, /^# .*phase 2B/m);
+  assert.match(text, /^# .*stage 2C/m);
   assert.match(text, /hold A or X/i);
   assert.match(text, /voice-check/);
   for (const [what, pattern] of [
     ['the voice is set up before the headset is put on', /npm run voice-setup/],
     ['the page is reloaded', /reload/i],
-    ['the microphone question inside VR', /microphone[^.]*inside VR|inside VR[^.]*microphone/i],
-    ['the voice comes from the orb, also after the orb was moved', /from the orb/i],
-    ['a press while the orb speaks stops it', /while the orb speaks/i],
     ['a short tap sends nothing', /\btap\b/i],
     ['saying nothing must not bring words', /say nothing/i],
-    ['how long from letting go to the first sound', /how long/i],
-    ['what to send back about talking', /What to send back[\s\S]*seconds[\s\S]*voice-check/],
+    ['what to send back about talking', /What to send back[\s\S]*first try[\s\S]*voice-check/],
   ]) assert.match(text, pattern, what);
 });
 
 test('what the headset check quotes from the room is what the room says', () => {
   const text = headsetCheck();
-  const room = sourceFiles(path.join(roomDir, 'src')).map((file) => fs.readFileSync(file, 'utf8')).join('\n') + read('index.html');
-  for (const said of ['Hold to talk', 'Listening', 'Thinking', 'Mic waiting', 'Did not catch that', 'Voice is not set up', 'A or X: hold and talk.',
-    'Mic starting', 'Mic ready', 'Mic problem', 'The microphone stopped by itself']) {
+  const uikitml = fs.readdirSync(path.join(roomDir, 'public', 'ui')).filter((name) => name.endsWith('.uikitml')).map((name) => read('public', 'ui', name));
+  const room = sourceFiles(path.join(roomDir, 'src')).map((file) => fs.readFileSync(file, 'utf8')).join('\n') + read('index.html') + uikitml.join('\n');
+  for (const said of ['Hold to talk', 'Listening', 'Thinking', 'Mic starting', 'Did not catch that', 'Voice is not ready', 'Mic problem',
+    'A or X: hold and talk.', 'Allow the microphone, then the room opens.', 'Face me', 'Bring the chat here', 'Chat moved', 'With controllers',
+    'With hands', 'In use', 'Restart the bridge on the PC to finish the update.']) {
     assert.ok(text.includes(said), `the headset check quotes: ${said}`);
     assert.ok(room.includes(said), `the room says: ${said}`);
   }
@@ -112,43 +111,35 @@ function part(text, from, to) {
   return text.slice(start, end < 0 ? undefined : end);
 }
 
-// What only a Quest can show about the fixes of the review: how long its microphone takes to start, whether it
-// ends the microphone when the headset is taken off, a long message through the real ears, and whether an open
-// microphone changes how the voice sounds.
-test('the headset check asks for what only a Quest can show about the microphone and about long messages', () => {
+// What only a Quest can show about stage 2C: the keyboard still types, windows keep their angle, hands talk without
+// listening by themselves, the wrist ball, Settings, scrolling on whole rows, the frame rate, and a pause.
+test('the headset check asks for what only a Quest can show about stage 2C', () => {
   const text = headsetCheck();
-  const talk = part(text, '4. **Talk.**', '5. **Buttons.**');
-  for (const [what, pattern] of [
-    ['wait for "Listening", then once without waiting: did the first word come through', /first word/i],
-    ['what the panel says while the microphone starts', /"Mic starting"/],
-    ['how long the microphone takes to start', /How long does that take/i],
-    ['what the panel says when the button was let go too early', /"Mic ready"/],
-    ['one message of about 40 seconds', /40 seconds/],
-    ['the voice with the microphone on against the voice of step 2', /step 2[^.]*phone call|phone call[^.]*step 2/i],
-    ['whether the voice is liked', /Do you like/i],
-  ]) assert.match(talk, pattern, what);
-  const pause = part(text, '7. **After a pause.**', '8. **Passthrough.**');
-  for (const [what, pattern] of [
-    ['more than two minutes without talking', /two minutes/i],
-    ['then talk at once: did the first word come through', /first word/i],
-    ['the headset taken off for half a minute', /headset off for half a minute/i],
-    ['what the panel says when the microphone ended by itself', /"Mic problem: The microphone stopped by itself/],
-  ]) assert.match(pause, pattern, what);
+  for (const [from, to, checks] of [
+    ['2. **Type.**', '3. **Move and tilt.**', [['the Quest keyboard types (rule X-4)', /Quest keyboard/], ['the check mark sends', /check mark/]]],
+    ['3. **Move and tilt.**', '4. **Talk with a controller.**', [['"Face me" turns the chat back', /"Face me"/], ['the place comes back after a reload', /reload/i], ['at the same angle', /same angle/i],
+      ['"Bring the chat here" brings it in front', /"Bring the chat here"/], ['the chat is told to have moved', /"Chat moved"/], ['typing again afterwards', /type once more/i]]],
+    ['5. **Talk with your hands.**', '6. **The wrist bubble.**', [['ten short messages by hand', /ten short messages/i], ['how many were heard at the first try', /first try/i],
+      ['the room never listens by itself', /never start to listen by itself/i], ['a hand behind the back ends the message', /behind your back/i]]],
+    ['6. **The wrist bubble.**', '7. **Settings.**', [['a tap by the index finger of the other hand', /index finger of your other hand/i], ['the Settings window opens', /Settings window opens/i]]],
+    ['7. **Settings.**', '8. **Scroll.**', [['B or Y', /B or Y/], ['the help card', /"Help"/], ['a voice is tried', /"Play"/], ['the voice in use', /"In use"/], ['the choice stays after a reload', /Reload the page/]]],
+    ['8. **Scroll.**', '9. **Smoothness.**', [['the text rests on a whole row', /whole row/i]]],
+    ['9. **Smoothness.**', '10. **After a pause.**', [['the frame meter switch', /`\?fps=1`/], ['the frame rate to hold', /72 or more/], ['the switch is taken out again', /take `\?fps=1` out/i]]],
+    ['10. **After a pause.**', '11. **Passthrough.**', [['the headset off for half a minute', /headset off for half a minute/i], ['what the panel says when the microphone failed', /"Mic problem"/]]],
+  ]) {
+    const body = part(text, from, to);
+    for (const [what, pattern] of checks) assert.match(body, pattern, `${from}: ${what}`);
+  }
   const back = part(text, '## What to send back', '## Switches').split('\n');
-  const fromTalk = back.find((line) => line.startsWith('- From step 4:'));
-  assert.ok(fromTalk, 'what to send back from step 4');
+  const fromHands = back.find((line) => line.startsWith('- From step 5:'));
+  assert.ok(fromHands, 'what to send back from step 5');
   for (const [what, pattern] of [
-    ['how long the microphone took to start', /"Mic starting"/],
-    ['whether the first word came through', /first word/i],
-    ['whether the voice sounded different with the microphone on', /sounded different/i],
-    ['whether the 40 seconds arrived to the end', /40 seconds/],
-  ]) assert.match(fromTalk, pattern, what);
-  const fromPause = back.find((line) => line.startsWith('- From step 7:'));
-  assert.ok(fromPause, 'what to send back from step 7');
-  for (const [what, pattern] of [
-    ['whether the first word came through after the pause', /first word[^.]*pause/i],
-    ['what the panel said after the headset was off', /headset was off/i],
-  ]) assert.match(fromPause, pattern, what);
+    ['how many messages were heard at the first try', /first try/i],
+    ['whether the room listened when it had not been asked', /had not asked/i],
+  ]) assert.match(fromHands, pattern, what);
+  const fromSmooth = back.find((line) => line.startsWith('- From step 9:'));
+  assert.ok(fromSmooth, 'what to send back from step 9');
+  assert.match(fromSmooth, /lowest frame rate/i, 'the lowest frame rate');
 });
 
 test('the headset check counts its steps as it numbers them', () => {
@@ -222,7 +213,7 @@ test('the bridge README shows a line for every step of the voice check, and says
 test('the design tells every voice message that goes over the wire', () => {
   const text = design();
   assert.match(read('..', 'bridge', 'voice.js'), /see docs\/DESIGN\.md/, 'the bridge\'s voice module sends its reader there');
-  for (const type of ['talk_start', 'talk_end', 'talk_cancel', 'voice_stop', 'heard', 'voice_start', 'voice_end']) assert.ok(text.includes(`\`${type}\``), type);
+  for (const type of ['talk_start', 'talk_end', 'talk_cancel', 'voice_stop', 'heard', 'voice_start', 'voice_end', 'voices_list', 'voices', 'voice_set', 'voice_sample']) assert.ok(text.includes(`\`${type}\``), type);
   assert.match(text, /16-bit/, 'and how the sound itself is sent');
 });
 

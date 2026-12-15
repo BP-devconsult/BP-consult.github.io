@@ -21,8 +21,12 @@ export function createPageUi({ spaces, onEnter, onSpace, onFloor, onTalk, onPair
   $('space').addEventListener('change', () => onSpace($('space').value));
   $('floor').addEventListener('click', () => onFloor());
   // The talk button is held, not clicked: down is the press, and up, sliding off it or losing the pointer the release.
-  $('mic').addEventListener('pointerdown', (e) => { if (e.button === 0) onTalk(true); });
-  for (const type of ['pointerup', 'pointerleave', 'pointercancel']) $('mic').addEventListener(type, () => onTalk(false));
+  // It lets go only what it pressed itself, and also when the window loses focus under a finger that is still down.
+  let held = false;
+  const letGo = () => { if (!held) return; held = false; onTalk(false); };
+  $('mic').addEventListener('pointerdown', (e) => { if (e.button === 0) { held = true; onTalk(true); } });
+  for (const type of ['pointerup', 'pointerleave', 'pointercancel']) $('mic').addEventListener(type, letGo);
+  window.addEventListener('blur', letGo);
   $('mic').addEventListener('contextmenu', (e) => e.preventDefault()); // a long press with a finger opens no menu
   $('pair').addEventListener('submit', (e) => {
     e.preventDefault();

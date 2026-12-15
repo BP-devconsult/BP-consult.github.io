@@ -32,6 +32,27 @@ export function levelOf(pcm) {
   return Math.min(1, Math.sqrt(sum / pcm.length));
 }
 
+/**
+ * The level of the loudest stretch of `seconds` (half a second unless said) in a sound, 0..1. The stretches start a
+ * tenth of a second apart, and the last one ends where the sound ends; a sound shorter than one stretch is one stretch.
+ */
+export function loudest(pcm, rate, seconds = 0.5) {
+  const n = pcm.length;
+  if (n === 0) return 0;
+  const width = Math.max(1, Math.round(seconds * rate));
+  const step = Math.max(1, Math.round(rate / 10));
+  if (n <= width) return levelOf(pcm);
+  const sums = new Float64Array(n + 1); // sums[i]: the squares of the first i samples
+  for (let i = 0; i < n; i++) { const s = pcm[i] / 32768; sums[i + 1] = sums[i] + s * s; }
+  let most = 0;
+  for (let from = 0; ; from += step) {
+    from = Math.min(from, n - width);
+    most = Math.max(most, sums[from + width] - sums[from]);
+    if (from === n - width) break;
+  }
+  return Math.min(1, Math.sqrt(most / width));
+}
+
 /** A frame for the socket: four bytes of id, then the samples, each low byte first. */
 export function frame(id, pcm) {
   const out = Buffer.allocUnsafe(4 + pcm.byteLength);

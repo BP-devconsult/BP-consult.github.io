@@ -1,6 +1,8 @@
 <!--
   The room's chat panel. Sizes are centimetres: the panel is one metre wide.
-  Eight rows show the newest lines of the conversation (who-1/text-1 is the top row).
+  Eight rows show the newest lines of the conversation (who-1/text-1 is the top row). A ninth row, who-0/text-0,
+  sits above them, hidden by the frame at rest: the chat glides by moving the wrapper (wrap) down by a part of a row,
+  and that row slides in at the top. ROW_HEIGHT in panel-system.js is the height of a row.
   Every element whose text the room sets needs some text here (the dots), or it gets no text to draw with.
   "bar" is the message box: point at it and pull the trigger (or pinch) to type with the Quest keyboard.
 -->
@@ -21,7 +23,7 @@
 
   .header {
     flex-direction: row;
-    align-items: flex-end;
+    align-items: center;
     justify-content: space-between;
   }
 
@@ -36,11 +38,45 @@
     font-size: 2.3;
   }
 
+  .head-right {
+    flex-direction: row;
+    align-items: center;
+    gap: 2.5;
+  }
+
+  .settings-btn {
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    min-height: 5;
+    padding-left: 2.5;
+    padding-right: 2.5;
+    border-radius: 2;
+    border-width: 0.2;
+    border-color: #4a4c53;
+    background-color: #232427;
+    cursor: pointer;
+  }
+
+  .settings-btn:hover {
+    background-color: #3a3c44;
+  }
+
+  .settings-text {
+    color: #e8e9ec;
+    font-size: 2.3;
+  }
+
   .rows {
     flex-direction: column;
     justify-content: flex-end;
     height: 36;
     overflow: hidden;
+  }
+
+  .wrap {
+    flex-direction: column;
+    flex-shrink: 0;
   }
 
   .row {
@@ -91,40 +127,54 @@
 <div class="panel">
   <div class="header">
     <span id="title" class="title">Claude room</span>
-    <span id="status" class="status">Not connected</span>
+    <div class="head-right">
+      <span id="status" class="status">Not connected</span>
+      <div id="face-me" class="settings-btn">
+        <span id="face-me-text" class="settings-text">Face me</span>
+      </div>
+      <div id="open-settings" class="settings-btn">
+        <span id="open-settings-text" class="settings-text">Settings</span>
+      </div>
+    </div>
   </div>
   <div class="rows">
-    <div class="row">
-      <span id="who-1" class="who">.</span>
-      <span id="text-1" class="text">.</span>
-    </div>
-    <div class="row">
-      <span id="who-2" class="who">.</span>
-      <span id="text-2" class="text">.</span>
-    </div>
-    <div class="row">
-      <span id="who-3" class="who">.</span>
-      <span id="text-3" class="text">.</span>
-    </div>
-    <div class="row">
-      <span id="who-4" class="who">.</span>
-      <span id="text-4" class="text">.</span>
-    </div>
-    <div class="row">
-      <span id="who-5" class="who">.</span>
-      <span id="text-5" class="text">.</span>
-    </div>
-    <div class="row">
-      <span id="who-6" class="who">.</span>
-      <span id="text-6" class="text">.</span>
-    </div>
-    <div class="row">
-      <span id="who-7" class="who">.</span>
-      <span id="text-7" class="text">.</span>
-    </div>
-    <div class="row">
-      <span id="who-8" class="who">.</span>
-      <span id="text-8" class="text">.</span>
+    <div id="wrap" class="wrap">
+      <div class="row">
+        <span id="who-0" class="who">.</span>
+        <span id="text-0" class="text">.</span>
+      </div>
+      <div class="row">
+        <span id="who-1" class="who">.</span>
+        <span id="text-1" class="text">.</span>
+      </div>
+      <div class="row">
+        <span id="who-2" class="who">.</span>
+        <span id="text-2" class="text">.</span>
+      </div>
+      <div class="row">
+        <span id="who-3" class="who">.</span>
+        <span id="text-3" class="text">.</span>
+      </div>
+      <div class="row">
+        <span id="who-4" class="who">.</span>
+        <span id="text-4" class="text">.</span>
+      </div>
+      <div class="row">
+        <span id="who-5" class="who">.</span>
+        <span id="text-5" class="text">.</span>
+      </div>
+      <div class="row">
+        <span id="who-6" class="who">.</span>
+        <span id="text-6" class="text">.</span>
+      </div>
+      <div class="row">
+        <span id="who-7" class="who">.</span>
+        <span id="text-7" class="text">.</span>
+      </div>
+      <div class="row">
+        <span id="who-8" class="who">.</span>
+        <span id="text-8" class="text">.</span>
+      </div>
     </div>
   </div>
   <div id="bar" class="bar">

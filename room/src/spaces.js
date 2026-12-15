@@ -12,12 +12,6 @@ export const spaceNames = Object.keys(SPACES);
 
 const known = (name) => Object.prototype.hasOwnProperty.call(SPACES, name);
 
-/** The space after `name`, wrapping at the end. An unknown name gives the first space. */
-export function nextSpace(name) {
-  if (!known(name)) return spaceNames[0];
-  return spaceNames[(spaceNames.indexOf(name) + 1) % spaceNames.length];
-}
-
 /** '#1b1f4b' -> [0.1059, 0.1216, 0.2941, 1] (four decimals, alpha 1). */
 export function hexToRgba(hex) {
   const n = parseInt(hex.slice(1), 16);

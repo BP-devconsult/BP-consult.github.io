@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { MODELS, fetchModels, missing, setup } from '../speech/models.js';
+import { MODELS, fetchModels, megabytes, missing, setup } from '../speech/models.js';
 
 const sha256 = (data) => crypto.createHash('sha256').update(data).digest('hex');
 const gitBlob = (data) => crypto.createHash('sha1').update(`blob ${data.length}\0`).update(data).digest('hex');
@@ -150,6 +150,23 @@ test('the setup command tells what it did and answers 0', async (t) => {
   assert.match(printed[printed.length - 1], /voice-check/, 'it ends with what to do next');
 });
 
+test('the setup command\'s first line names what it will fetch, and its size', async (t) => {
+  const dir = tempDir(t);
+  const { at } = await host(t, { '/big.bin': { body: BIG }, '/small.txt': { body: SMALL } });
+  const list = [
+    { file: 'one/big.bin', url: at + '/big.bin', bytes: BIG.length, sha256: sha256(BIG) },
+    { file: 'two/small.txt', url: at + '/small.txt', bytes: SMALL.length, gitBlob: gitBlob(SMALL) },
+  ];
+  fs.mkdirSync(path.join(dir, 'two'));
+  fs.writeFileSync(path.join(dir, 'two', 'small.txt'), SMALL);
+  const first = [];
+  assert.equal(await setup({ dir, list, print: (l) => first.push(l) }), 0);
+  assert.equal(first[0], `Speech models for the bridge: 1 of 2 files to fetch, ${megabytes(BIG.length)}, into ${dir}`);
+  const second = [];
+  assert.equal(await setup({ dir, list, print: (l) => second.push(l) }), 0);
+  assert.equal(second[0], `Speech models for the bridge: all 2 files are here already, in ${dir}`);
+});
+
 test('the setup command answers 1 and says what went wrong', async (t) => {
   const dir = tempDir(t);
   const { at } = await host(t, {});
@@ -157,6 +174,26 @@ test('the setup command answers 1 and says what went wrong', async (t) => {
   const code = await setup({ dir, list: [{ file: 'gone.bin', url: at + '/gone.bin', bytes: 5, sha256: sha256(Buffer.from('12345')) }], print: (l) => printed.push(l) });
   assert.equal(code, 1);
   assert.ok(printed.some((l) => /gone\.bin/.test(l) && /404/.test(l)), printed.join(' | '));
+});
+
+test('a file that cannot be written is told in plain words and nothing falls over', async (t) => {
+  const dir = tempDir(t);
+  fs.mkdirSync(path.join(dir, 'v', 'small.txt.part'), { recursive: true }); // a folder stands where the .part file would go
+  const { at } = await host(t, { '/small.txt': { body: SMALL } });
+  const stray = [];
+  const note = (e) => stray.push(e);
+  process.on('uncaughtException', note);
+  process.on('unhandledRejection', note);
+  t.after(() => { process.off('uncaughtException', note); process.off('unhandledRejection', note); });
+  const printed = [];
+  const code = await setup({ dir, list: [{ file: 'v/small.txt', url: at + '/small.txt', bytes: SMALL.length, sha256: sha256(SMALL) }], print: (l) => printed.push(l) });
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(code, 1);
+  const failure = printed.find((l) => l.startsWith('Voice setup failed. '));
+  assert.ok(failure, printed.join(' | '));
+  assert.match(failure, /it could not be written into the models folder/);
+  assert.match(failure, /The system said: .+\. Nothing of it was kept\.$/);
+  assert.deepEqual(stray, [], 'no unhandled error');
 });
 
 test('models.json: every entry has https, a size, exactly one fingerprint, and a path that stays inside the folder', () => {

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanTranscript, frame, levelOf, readFrame, toFloat32, toInt16 } from '../speech/pcm.js';
+import { cleanTranscript, frame, levelOf, loudest, readFrame, toFloat32, toInt16 } from '../speech/pcm.js';
 
 // The same bytes are in room/test/voice-pcm.test.js: the room and the bridge must agree on them.
 const SAMPLES = [0, 1, -1, 32767, -32768];
@@ -80,4 +80,16 @@ test('a transcript that only names a noise is nothing', () => {
 
 test('brackets inside a sentence stay', () => {
   assert.equal(cleanTranscript('I said (quietly) yes'), 'I said (quietly) yes');
+});
+
+test('the loudest half second of a sound', () => {
+  const rate = 16000;
+  const long = new Int16Array(20 * rate);
+  for (let i = 0; i < 0.4 * rate; i++) long[10 * rate + i] = Math.round(900 * Math.sin(2 * Math.PI * 440 * i / rate));
+  assert.ok(levelOf(long) < 0.003, 'the whole message looks quiet: ' + levelOf(long));
+  assert.ok(loudest(long, rate) > 0.015, 'its loudest half second does not: ' + loudest(long, rate));
+  assert.equal(loudest(new Int16Array(20 * rate), rate), 0);
+  assert.equal(loudest(new Int16Array(0), rate), 0);
+  const short = Int16Array.from({ length: 0.2 * rate }, (_, i) => (i % 2 ? 3000 : -3000));
+  assert.equal(loudest(short, rate), levelOf(short));
 });

@@ -1,72 +1,76 @@
-# Headset check: the room with voice (phase 2B)
+# Headset check: stage 2C (talking with hands, tilting windows, voices, Settings)
 
 The things only a real Quest 3 can show. It takes about twenty minutes. When a step fails, note its number and what you saw.
 
-## Re-check after fix round 2B.1 (about ten minutes)
-
-The first check passed on 2026-12-09 with five things to fix. These five parts try only what changed. Before you start: in the repo folder on the computer, `git pull`, then restart the bridge (files in the `bridge` folder changed), and pair again with the new code. If the computer is a laptop, plug it in.
-
-- **The microphone question.** It only comes while the room's address has no answer for the microphone yet. To see it, reset the room's permissions in Quest Browser first: tap the icon left of the address and reset this site's permissions. If you cannot find that, go on with the next part. Then press Enter VR. The page asks for the microphone before VR opens and says "Allow the microphone, then the room opens." Allow it. If VR does not open by itself, the page says "The microphone is set. Press Enter VR again." Press it once more. In VR, type one message first: point at the message box, pull the trigger, type a few words and press the check mark. Typing right after the question was never tried. If nothing arrives, the panel says how to get typing back: do that and type again. Then hold A or X and talk: no question comes up.
-- **Sharp text.** In VR, read the panel. Is it sharper than at the first check? Then leave VR, put `?sharp=0` at the end of the address, reload and enter VR: that is the old look. Which one is sharper, and does the room stutter in either? If the sharp one stutters, try `?scale=1.3` in place of `?sharp=0`.
-- **Typing twice.** Type a message and press the check mark. Do it twice in a row.
-- **Typing after the headset's own passthrough.** Switch to the headset's own passthrough and back into VR, as when you found the bug, then type. If your text arrives, good. If it does not, the panel should say "If you typed and nothing arrived" and tell you to leave VR and enter again. Do that, then type once more.
-- **Answers, timed.** Hold A or X, say one short sentence, let go, and count the seconds until the orb starts to answer. Then talk for about 40 seconds and count again. At the first check it was under 5 seconds and 25 to 30 seconds, with the computer on battery.
-
-Send back: which parts worked; from "The microphone question", whether VR opened by itself and whether your first message arrived; from "Sharp text", which look is sharper and whether either stutters; from "Answers, timed", the two times and whether the computer was plugged in. The room logs every keyboard use in `bridge/kbtest.log`, which tells what the passthrough did to typing, and how sharp each session really drew.
-
 ## Before you start
 
-- On the computer, in the repo folder: `git pull`.
-- Set voice up, once per computer. Two of the three commands download something. In the `bridge` folder: `npm install` (it fetches the two speech packages, about 45 MB on Windows and 55 MB on Linux), then `npm run voice-setup` (it fetches the speech models, five files, 224 MB), then `npm run voice-check` (it downloads nothing; it speaks and hears a long text, so give it a minute or two). A good check ends with "Voice works on this computer". Keep the lines it printed. The "Voice" part of [bridge/README.md](../bridge/README.md) has the details.
-- Restart the bridge (its `server.js` changed). A restarted bridge has forgotten all pairings, so the bridge window shows a new pairing code.
+- On the computer, in the repo folder: `git pull`. If the computer is a laptop, plug it in.
+- Restart the bridge (files in the `bridge` folder changed). A restarted bridge has forgotten all pairings, so the bridge window shows a new pairing code. With a bridge that was not restarted, the room says "Restart the bridge on the PC to finish the update." and lists no voices.
+- More voices, if you want them: in the `bridge` folder, `npm run voice-setup -- ryan lessac` fetches the voices Ryan and Lessac (63 MB each). Amy is there already. Then run `npm run voice-check` (it downloads nothing): it also tries every extra voice. A good check ends with "Voice works on this computer". Keep the lines it printed.
+- Voice itself is set up once per computer. If it is not set up yet, in the `bridge` folder: `npm install` (it fetches the two speech packages, about 45 MB on Windows and 55 MB on Linux), then `npm run voice-setup` (it fetches the speech models, five files, 224 MB), then `npm run voice-check`. The "Voice" part of [bridge/README.md](../bridge/README.md) has the details.
 - On the Quest: open the room's address in Quest Browser as before, reload the page once, and pair with the new code.
 
-## What changed since the first room
+## What is new since the last check
 
-- You no longer walk with the thumbstick. The room stays where it is (see "Comfort" in DESIGN.md); the right stick scrolls the conversation.
-- You grab by pointing and holding the trigger, or by pointing and pinching. The grip button no longer grabs.
-- A or X is the talk button now: hold it while you talk.
-- The first room is still there: put `phase1/` at the end of the room's address.
+- B or Y opens the Settings window. It no longer steps through the spaces: you pick a space in Settings.
+- You can talk with your hands: pinch thumb and middle finger and hold. Thumb and index finger still press what you point at.
+- A small ball floats at each wrist while you use your hands. It shows what the talk is doing, and a tap on it opens Settings.
+- Windows turn and tilt with your hand and stay the way you leave them, also after a reload. "Face me" turns the chat back to you.
+- You can pick the orb's voice in Settings.
+- The chat glides when you scroll, and comes to rest on a whole row.
 
 ## The steps
 
-1. **Enter VR.** Press Enter VR. The dusk space, the orb and the panel show. Three lines by "Room" say how to type, how to move things and what the buttons do; the third starts with "A or X: hold and talk." Is the text sharp? Look down at the floor and at the lower edge of the panel: the floor must never flash over the panel.
+1. **Enter VR.** Press Enter VR. If the page asks for the microphone first, it says "Allow the microphone, then the room opens." Allow it; if VR does not open by itself after that, press Enter VR once more. The dusk space, the orb and the panel show. Four lines by "Room" say how to type, how to move things and what the buttons and your hands do; the third starts with "A or X: hold and talk." Is the text sharp? Look down at the floor and at the lower edge of the panel: the floor must never flash over the panel.
 2. **Type.** Point at "Type a message" under the panel and pull the trigger. The Quest keyboard opens. Type a few words and press the check mark. Your message appears as "You", the bridge answers "I heard: ..." in writing, and the orb says it aloud. Do it twice in a row.
    - If the keyboard opens but your text does not arrive: leave VR, put `?layers=0` at the end of the room's address, reload, Enter VR and try again. Say which of the two ways worked.
    - If both ways fail, open `kbtest3.html` at the room's address and run it through once.
    - If typing failed anywhere, send the file `bridge/kbtest.log` from the computer. It holds counts and timings, never what you typed.
-3. **Move things.** Point at the grey bar under the panel, hold the trigger and move your hand: the panel follows and keeps facing you. Do the same with the orb, pointing at its ball. Then type once more, as in step 2.
-4. **Talk.** Hold A or X, wait until the line at the top of the panel says "Listening", say a sentence, and let go. While you hold, the orb swells with your voice. After you let go the line says "Thinking". Then your words appear as "You", and the orb answers aloud with "I heard: ..." and your words.
-   - The first time, the browser asks for the microphone. Does that question show inside VR? If the panel says "Mic waiting" after six seconds, leave VR, hold the "Hold to talk" button on the page once, allow the microphone, and go back in.
-   - The microphone needs a moment to start: the first time, and again when you have not talked for two minutes. Until it is there the line says "Mic starting" and the orb turns faster. How long does that take, roughly? If you let go before the microphone was there, the panel says "Mic ready" and asks you to say it again.
-   - Now talk at the same moment you press, without waiting for "Listening". Did your first word come through?
-   - Does the voice come from the orb? Move the orb to your other side, as in step 3, and talk again. The voice should come from there now.
-   - Does the orb's voice sound as it did in step 2, when the microphone was not on yet? Note it if the voice is quieter or thinner now, like a phone call.
-   - Do you like the orb's voice? There are others to choose from.
-   - Talk again, and press A or X while the orb speaks: it stops at once and listens to you.
-   - Give A or X a short tap: the panel tells you to hold the button, and no message is sent.
-   - Hold A or X for two seconds and say nothing: the panel says "Did not catch that". If words appear as "You" all the same, note them.
-   - Talk for about 40 seconds in one go, for example by reading something aloud. Do your words arrive, to the end?
-   - How long is it from letting go to the first sound of the answer? Count the seconds, roughly.
-   - Were your words understood? Note what came out wrong.
-   - If the panel says "Voice is not set up", the bridge has no voice yet: see "Before you start".
-5. **Buttons.** B or Y switches to the next space; there are five. Push the right stick up or down: the conversation moves one row at once, and keeps scrolling while you hold the stick, faster the further you push it.
-6. **Hands.** Put the controllers down. Point with a hand at the message box and pinch: the keyboard opens. Pinch and hold on the grey bar or on the orb: it moves with your hand. Talking needs a controller for now.
-7. **After a pause.** After two minutes without talking the room closes the microphone. Steps 5 and 6 took a while; if it has been less than two minutes since you last talked, wait until it has. Then pick up a controller, press A or X and talk at the same moment. The line says "Mic starting" first. Did your first word come through this time?
-   - Take the headset off for half a minute, put it on again, and talk. Does it work? If the panel shows "Mic problem: The microphone stopped by itself", note it: the room asks for the microphone again at your next press, so talking must work all the same. If the panel says "Did not catch that" although you spoke, note that too.
-8. **Passthrough.** Leave VR and press Enter passthrough. The panel and the orb sit in your real room, with no sky and no floor. Talk once here too.
-9. **Leave and come back.** Leave, then Enter VR again. The conversation is still there, and the three lines of step 1 are not said a second time.
+3. **Move and tilt.** Point at the grey bar under the panel, hold the trigger and move your hand: the panel follows. Now turn your wrist while you hold: the panel turns and tilts with your hand, and it stays that way when you let go. Lean it back like a drawing board. Then press "Face me" at the top of the panel: it glides back and turns its face to you. The orb still moves the same way: point at its ball and hold.
+   - Leave the panel tilted, leave VR, reload the page and Enter VR again. Is the panel where you left it, at the same angle?
+   - Move the panel far off to one side. Press B or Y, then "Bring the chat here": the chat glides in front of you.
+   - Drag the panel behind you, leave VR, and Enter VR again while you look ahead. The chat comes back in front of you by itself, and the panel says "Chat moved". Did anything jump, or land closer than 0.6 m (about two feet)?
+   - Then type once more, as in step 2.
+4. **Talk with a controller.** Hold A or X, wait until the line at the top of the panel says "Listening", say a sentence, and let go. The line says "Thinking", then your words appear as "You", and the orb answers aloud. If the microphone has to start first, the line says "Mic starting" for a moment.
+   - Give A or X a short tap: the panel says "Hold to talk" and how to do it, and no message is sent.
+   - Hold A or X for two seconds and say nothing: the panel says "Did not catch that".
+   - If the panel says "Voice is not ready", it also says why. If voice is not set up on the computer yet, see "Before you start".
+   - If the Quest lets you turn its microphone off (in its quick settings), turn it off, hold A or X and say a sentence. The panel should say that the microphone was muted or is off. Note what it says, then turn the microphone back on.
+5. **Talk with your hands.** Put the controllers down. Pinch thumb and middle finger together and hold: the line says "Listening". Say a sentence and open your fingers: your words appear as "You", and the orb answers. Try it with the other hand too.
+   - Send ten short messages this way. How many were heard right at the first try?
+   - A quick pinch, shorter than a blink, does nothing.
+   - Now use your hands for other things for a minute: point, press with thumb and index finger, move the panel by its bar, make a fist, let your hands rest. The room must never start to listen by itself. Note it if the line says "Listening" when you did not ask for it.
+   - While you talk by hand, put that hand behind your back. After about two seconds the message ends by itself and is sent.
+6. **The wrist bubble.** With your hands in view, a small ball floats just above each wrist. It is grey at rest. Pinch to talk with one hand and watch the ball of the other: it is orange and swells with your voice while the room listens, white while your words are on their way, light blue while the answer is coming, and grey again when the orb speaks.
+   - Tap a ball with the index finger of your other hand: the Settings window opens. Tap again: it closes. Did it ever open when you did not mean to tap it?
+7. **Settings.** Pick up a controller and press B or Y: the Settings window opens in front of you. Press B or Y again: it closes. The "Settings" button at the top of the chat panel does the same.
+   - Space: pick each of the five spaces. The one in use is marked.
+   - Help: press "Help". The card says what the buttons and your hands do, under "With controllers" and "With hands". "Back" returns.
+   - Voice: the window lists the voices that are on the computer. "Play" lets the orb say a sentence in that voice. Press "Use" on the one you like: it then reads "In use", and the next answer is spoken with it. Reload the page: your voice is still the one in use. If only Amy is listed, a line says how to add voices.
+   - Is the window easy to read and to hit, with a controller and with a pinch?
+8. **Scroll.** When the chat has more lines than fit, push the right stick about half way: the text glides slowly. Push it all the way: it glides faster. Let go: it comes to rest on a whole row, never between two. A short flick moves it by one row.
+9. **Smoothness.** Leave VR, put `?fps=1` at the end of the room's address, reload and Enter VR. The panel's title now shows the frame rate and the slowest frame, for example "72 fps, slowest 14 ms". Move the panel, open Settings, talk once and scroll. The first number should stay at 72 or more. Note the lowest number you saw, and anything that stuttered. Afterwards take `?fps=1` out of the address again and reload.
+10. **After a pause.** Take the headset off for half a minute, put it on again, and talk. Does it work? If the panel says "Mic problem", note the sentence that follows it. The room asks for the microphone again at your next press, so talking must work all the same.
+11. **Passthrough.** Leave VR and press Enter passthrough. The panel and the orb sit in your real room, with no sky and no floor. Talk once by hand here too, and open Settings once.
+12. **Leave and come back.** Leave, then Enter VR again. The conversation is still there, the four lines of step 1 are not said a second time, and the panel is where you left it.
 
 ## What to send back
 
 - The numbers of the steps that failed, with a sentence each.
-- From step 4: whether the microphone question showed inside VR, how long "Mic starting" showed, whether your first word came through when you talked at once, whether the voice came from the orb, whether it sounded different from step 2, whether the 40 seconds arrived to the end, and the seconds from letting go to the first sound.
-- From step 7: whether your first word came through after the pause, and what the panel said after the headset was off.
-- The lines that `npm run voice-check` printed.
+- From step 3: whether the panel kept its place and its angle after the reload, and whether anything jumped or came too close.
+- From step 4: what the panel said with the microphone turned off.
+- From step 5: how many of the ten messages by hand were heard at the first try, and whether the room ever listened when you had not asked.
+- From step 6: whether a tap on the ball opened Settings every time, and whether it ever opened by itself.
+- From step 7: which voice you chose, and whether the window was easy to read and to hit.
+- From step 9: the lowest frame rate you saw, and the lines of `bridge/kbtest.log` that hold `frames:` (they hold numbers only).
+- The lines that `npm run voice-check` printed, if it was run.
 - If typing failed anywhere, also `bridge/kbtest.log`.
 
 ## Switches at the end of the address
 
+Take a switch out of the address again when you are done with it, and reload.
+
+- `?fps=1`: the panel's title shows the frame rate and the slowest frame in place of "Claude room", and the room leaves a line about its frames in `bridge/kbtest.log` every ten seconds and when you leave.
 - `?layers=0`: the room asks the browser for a session without the "layers" feature. Meta's SDK always offers that feature, and the first room, where typing was proven, never did. This switch is the way back if the two do not get along.
 - `?sharp=0`: the room is drawn as in the first headset check: three.js's own render scale (1) and foveation (1, its maximum). Without it the room draws with no foveation at a render scale of 1.5, for sharper text.
 - `?scale=1.3`: another render scale, from 1 to 2, with no foveation. For trying a scale on the headset without a new build; if the room stutters at 1.5, try a lower one.

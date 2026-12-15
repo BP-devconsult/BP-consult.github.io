@@ -19,6 +19,7 @@ export const ASKING_STATUS = 'Allow the microphone, then the room opens.';
  *   busy() -> boolean         a session runs, or one is being started
  *   enter(kind)               starts or leaves a session ('vr' or 'ar'): the session control's enter
  *   say(text)                 the page's status line
+ *   needed() -> boolean       whether anything of the room needs the microphone (the demo page does not): asked at every press
  * @returns {{
  *   ready: Promise<void>,      // the permission has been read (or could not be)
  *   press(kind): any,          // what an Enter button does: enter's answer, or 'asking' while the question is open
@@ -26,7 +27,7 @@ export const ASKING_STATUS = 'Allow the microphone, then the room opens.';
  *                                                  // asked for the press that led to it, told once
  * }}
  */
-export function createMicFirst({ permissions, getUserMedia, busy, enter, say, ask = MIC_ASK }) {
+export function createMicFirst({ permissions, getUserMedia, busy, enter, say, ask = MIC_ASK, needed = () => true }) {
   let state = 'unknown'; // the microphone permission as last read: 'prompt', 'granted', 'denied' or 'unknown'
   let asking = false;
   let lastAnswer = null; // the answer to the question asked for the last press, until a start or refusal reads it
@@ -60,7 +61,7 @@ export function createMicFirst({ permissions, getUserMedia, busy, enter, say, as
 
     press(kind) {
       if (asking) return 'asking'; // never a second question, never a second start
-      if (busy() || state !== 'prompt') { lastAnswer = null; return enter(kind); }
+      if (busy() || state !== 'prompt' || !needed()) { lastAnswer = null; return enter(kind); }
       return askThenEnter(kind);
     },
 

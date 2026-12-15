@@ -1,20 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SPACES, spaceNames, nextSpace, hexToRgba, domeFor } from '../src/spaces.js';
+import { SPACES, spaceNames, hexToRgba, domeFor } from '../src/spaces.js';
 
 test('the five spaces are listed in the phase 1 order', () => {
   assert.deepEqual(spaceNames, ['dusk', 'dawn', 'ocean', 'white', 'night']);
   assert.deepEqual(Object.keys(SPACES), spaceNames);
-});
-
-test('nextSpace steps through the list and wraps', () => {
-  assert.equal(nextSpace('dusk'), 'dawn');
-  assert.equal(nextSpace('night'), 'dusk');
-});
-
-test('nextSpace of an unknown name is dusk', () => {
-  assert.equal(nextSpace('nope'), 'dusk');
-  assert.equal(nextSpace(undefined), 'dusk');
 });
 
 test('hexToRgba turns a hex colour into four numbers with four decimals', () => {

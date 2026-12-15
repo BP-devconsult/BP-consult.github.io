@@ -24,5 +24,6 @@ if (speech === null) {
   print('The voice check failed.');
   process.exit(1);
 }
-const { engine, settings, reason } = resolveEngine(speech, path.join(here, 'models'));
-process.exit(await check({ speech: createSpeech({ engine, settings, reason, log: print }), print }));
+const resolved = resolveEngine(speech, path.join(here, 'models'));
+const { engine, settings, reason } = resolved;
+process.exit(await check({ speech: createSpeech({ engine, settings, reason, log: print }), print, voices: resolved.voices() }));

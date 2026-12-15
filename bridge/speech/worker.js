@@ -3,11 +3,11 @@
 // settings name (the tests' stand-in).
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { whyOf } from '../plain.js';
 import { toFloat32, toInt16 } from './pcm.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const say = (message) => new Promise((done) => process.send(message, done));
-const why = (e) => (e && e.message) || String(e);
 
 let engine = null;
 const stopped = new Set(); // ids of spoken texts that were told to stop
@@ -23,7 +23,7 @@ async function start({ engine: name, settings }) {
     await say({ op: 'ready', hear: typeof engine.hear === 'function', speak: typeof engine.speak === 'function' });
   } catch (e) {
     // Starting again would fail the same way: say why and end.
-    await say({ op: 'ready', hear: false, speak: false, problem: why(e) });
+    await say({ op: 'ready', hear: false, speak: false, problem: whyOf(e) });
     process.exit(0);
   }
 }
@@ -31,18 +31,18 @@ async function start({ engine: name, settings }) {
 async function transcribe({ id, pcm, rate }) {
   try {
     await say({ op: 'text', id, text: String(await engine.hear(toFloat32(pcm), rate) ?? '') });
-  } catch (e) { await say({ op: 'failed', id, message: why(e) }); }
+  } catch (e) { await say({ op: 'failed', id, message: whyOf(e) }); }
 }
 
-async function speak({ id, text }) {
+async function speak({ id, text, voice }) {
   try {
     await engine.speak(text, (samples, rate) => {
       if (stopped.has(id)) return false;
       process.send({ op: 'audio', id, pcm: toInt16(samples), rate });
       return true;
-    });
+    }, { voice });
     await say({ op: 'done', id });
-  } catch (e) { await say({ op: 'failed', id, message: why(e) }); }
+  } catch (e) { await say({ op: 'failed', id, message: whyOf(e) }); }
   stopped.delete(id);
 }
 

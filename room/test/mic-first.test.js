@@ -10,7 +10,7 @@ const turn = () => new Promise((r) => setImmediate(r)); // lets promises that ar
  * 'denied'), `permissions: false` leaves the API out, `queryFails` makes it throw. The microphone question waits in
  * `rig.question` until the test answers it with rig.allow() or rig.refuse().
  */
-function setup({ state = 'prompt', permissions = true, queryFails = false, busy = false } = {}) {
+function setup({ state = 'prompt', permissions = true, queryFails = false, busy = false, needed } = {}) {
   const rig = { asked: [], entered: [], said: [], stopped: 0, busy, question: null, status: null };
   const status = { state, onchange: null };
   rig.status = status;
@@ -24,6 +24,7 @@ function setup({ state = 'prompt', permissions = true, queryFails = false, busy 
     busy: () => rig.busy,
     enter: (kind) => { rig.entered.push(kind); return 'launched'; },
     say: (text) => rig.said.push(text),
+    ...(needed ? { needed } : {}),
   });
   const track = () => ({ stop: () => { rig.stopped++; } });
   rig.allow = async () => {
@@ -175,5 +176,14 @@ test('a press that goes straight to enter forgets an earlier question', async ()
   micFirst.press('vr');
   await rig.allow(); // the session starts this time
   micFirst.press('vr'); // later, a press that asks nothing, and its start is refused
+  assert.equal(micFirst.answerBefore(), null);
+});
+
+test('where nothing needs the microphone a press asks nothing and enters in the same turn', async () => {
+  const { rig, micFirst } = setup({ state: 'prompt', needed: () => false });
+  await micFirst.ready;
+  assert.equal(micFirst.press('vr'), 'launched');
+  assert.deepEqual(rig.asked, [], 'getUserMedia is never called');
+  assert.deepEqual(rig.entered, ['vr']);
   assert.equal(micFirst.answerBefore(), null);
 });

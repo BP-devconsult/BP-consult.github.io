@@ -5,8 +5,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
-import { FILES, createEngine, loadPackages } from '../speech/engines/sherpa.js';
+import { FILES, VOICES_KEPT, createEngine, loadPackages } from '../speech/engines/sherpa.js';
 import { MODELS } from '../speech/models.js';
+import { VOICES } from '../speech/voices.js';
 import { NOT_SET_UP, engineEnv, resolveEngine } from '../speech/index.js';
 
 const DIR = path.join(path.sep, 'somewhere', 'models');
@@ -16,7 +17,7 @@ const under = (file) => path.join(DIR, ...file.split('/'));
 function standIns(options = {}) {
   // Spread, not default values: a test that hands in `undefined` means it.
   const { lang, heard, sentences, pieces } = { lang: 'en-us', heard: '  Hello there. ', sentences: [[104, 105], [], [106]], pieces: [[0.1, 0.2], [0.3]], ...options };
-  const calls = { recognizer: null, tts: null, waves: [], decoded: 0, phonemize: [], generate: [], answers: [] };
+  const calls = { recognizer: null, tts: null, ttsConfigs: [], failing: new Set(), waves: [], decoded: 0, phonemize: [], generate: [], answers: [] };
   const buffers = pieces.map((p) => Float32Array.from(p));
   const texts = Array.isArray(heard) ? [...heard] : null; // a list: one text for each piece of sound, in order
   class GenerationConfig { constructor(options = {}) { Object.assign(this, options); } }
@@ -33,11 +34,16 @@ function standIns(options = {}) {
     },
     OfflineTts: {
       async createAsync(config) {
+        // `calls.failing`: model paths that cannot be loaded (a test adds the ending of one)
+        if ([...calls.failing].some((ending) => config.model.vits.model.endsWith(ending))) throw new Error("ENOENT: no such file or directory, open '" + config.model.vits.model + "'");
         calls.tts = config;
+        calls.ttsConfigs.push(config);
+        const voice = path.basename(config.model.vits.model);
         return {
           lang, sampleRate: 22050,
           async generateAsync(request) {
             calls.generate.push(request);
+            request.voice = voice; // which model made it
             for (const samples of buffers) {
               const answer = request.onProgress({ samples, progress: 0.5 });
               calls.answers.push(answer);
@@ -206,6 +212,76 @@ test('the voice\'s language picks the phonemizer\'s voice, en-us when the model 
   }
 });
 
+// ---- more than one voice ----
+const nothing = () => true;
+const modelOf = (config) => path.basename(config.model.vits.model);
+
+test('the engine loads Amy at its start and no other voice', async () => {
+  const { sherpa, phonemize, calls } = standIns();
+  await createEngine({ modelsDir: DIR }, { sherpa, phonemize });
+  assert.equal(calls.ttsConfigs.length, 1);
+  assert.ok(calls.ttsConfigs[0].model.vits.model.endsWith('en_US-amy-medium.onnx'));
+});
+
+test('a text for another voice loads that voice once and speaks with it', async () => {
+  const { sherpa, phonemize, calls } = standIns();
+  const engine = await createEngine({ modelsDir: DIR }, { sherpa, phonemize });
+  await engine.speak('Hi', nothing, { voice: 'ryan' });
+  await engine.speak('Hi again', nothing, { voice: 'ryan' });
+  assert.equal(calls.ttsConfigs.length, 2);
+  assert.equal(calls.ttsConfigs[1].model.vits.model, under('voice-en_US-ryan-medium/en_US-ryan-medium.onnx'));
+  assert.equal(calls.ttsConfigs[1].model.vits.tokens, under('voice-en_US-ryan-medium/tokens.txt'));
+  assert.equal(calls.ttsConfigs[1].model.numThreads, 2);
+  assert.equal(calls.ttsConfigs[1].maxNumSentences, 1);
+  assert.deepEqual(calls.generate.map((request) => request.voice), ['en_US-ryan-medium.onnx', 'en_US-ryan-medium.onnx']);
+});
+
+test('no voice, or one the list does not have, speaks as Amy', async () => {
+  const { sherpa, phonemize, calls } = standIns();
+  const engine = await createEngine({ modelsDir: DIR }, { sherpa, phonemize });
+  for (const options of [{}, { voice: '' }, { voice: 'nobody' }, undefined]) await engine.speak('Hi', nothing, options);
+  assert.equal(calls.ttsConfigs.length, 1, 'nothing new was loaded');
+  assert.deepEqual(calls.generate.map((request) => request.voice), Array(4).fill('en_US-amy-medium.onnx'));
+});
+
+test('only so many voices stay loaded, and the one used longest ago is let go', async () => {
+  assert.equal(VOICES_KEPT, 3);
+  const { sherpa, phonemize, calls } = standIns();
+  const engine = await createEngine({ modelsDir: DIR }, { sherpa, phonemize }, { kept: 2 });
+  await engine.speak('Hi', nothing, { voice: 'ryan' });
+  await engine.speak('Hi', nothing, { voice: 'lessac' }); // Amy goes
+  await engine.speak('Hi', nothing, { voice: 'ryan' });
+  assert.equal(calls.ttsConfigs.length, 3, 'Ryan was still loaded');
+  await engine.speak('Hi', nothing, { voice: 'amy' }); // Lessac was used longest ago: Amy has to be loaded again
+  assert.equal(calls.ttsConfigs.length, 4);
+  assert.equal(modelOf(calls.ttsConfigs[3]), 'en_US-amy-medium.onnx');
+  await engine.speak('Hi', nothing, { voice: 'ryan' });
+  assert.equal(calls.ttsConfigs.length, 4, 'Ryan stayed, Lessac went');
+});
+
+test('a voice that cannot be loaded fails that text in plain words, and the others still speak', async () => {
+  const { sherpa, phonemize, calls } = standIns();
+  const engine = await createEngine({ modelsDir: DIR }, { sherpa, phonemize });
+  calls.failing.add('en_US-ryan-medium.onnx');
+  await assert.rejects(engine.speak('Hi', nothing, { voice: 'ryan' }), { message: 'The voice Ryan could not be loaded. On the PC, in the bridge folder, run: npm run voice-setup -- ryan' });
+  await engine.speak('Hi', nothing, { voice: 'amy' });
+  assert.equal(calls.generate.length, 1);
+  assert.equal(calls.generate[0].voice, 'en_US-amy-medium.onnx');
+  const before = calls.ttsConfigs.length;
+  calls.failing.clear(); // the voice was fetched meanwhile: the next text tries again
+  await engine.speak('Hi', nothing, { voice: 'ryan' });
+  assert.equal(calls.ttsConfigs.length, before + 1);
+  assert.equal(calls.generate.at(-1).voice, 'en_US-ryan-medium.onnx');
+});
+
+test('the phonemizer is told the voice\'s language', async () => {
+  const { sherpa, phonemize, calls } = standIns({ lang: undefined });
+  const engine = await createEngine({ modelsDir: DIR }, { sherpa, phonemize }, { catalog: VOICES.map((voice) => (voice.id === 'ryan' ? { ...voice, lang: 'en-gb-x-rp' } : voice)) });
+  await engine.speak('Hi', nothing, { voice: 'ryan' });
+  await engine.speak('Hi', nothing, { voice: 'amy' });
+  assert.deepEqual(calls.phonemize, [['Hi', 'en-gb-x-rp'], ['Hi', 'en-us']]);
+});
+
 test('speak with nothing to say makes no call', async () => {
   for (const sentences of [[], [[]], null]) {
     const { sherpa, phonemize, calls } = standIns({ sentences });
@@ -273,12 +349,14 @@ test('a package without its part for this computer says which part, and to run n
 });
 
 // ---- which engine a bridge runs ----
+/** What resolveEngine answers, less `voices` (a function, and the tests of it are below). */
+const withoutVoices = ({ voices, ...rest }) => rest;
 const none = () => ['whisper-base.en/base.en-encoder.int8.onnx'];
 const all = () => [];
 
 test('resolveEngine: auto without model files is none, with the reason to run voice-setup', () => {
   for (const speech of [undefined, {}, { engine: 'auto' }, { engine: 'sherpa' }]) {
-    assert.deepEqual(resolveEngine(speech, DIR, none), { engine: 'none', settings: {}, reason: NOT_SET_UP });
+    assert.deepEqual(withoutVoices(resolveEngine(speech, DIR, none)), { engine: 'none', settings: {}, reason: NOT_SET_UP });
   }
   assert.match(NOT_SET_UP, /npm install/);
   assert.match(NOT_SET_UP, /npm run voice-setup/);
@@ -287,8 +365,8 @@ test('resolveEngine: auto without model files is none, with the reason to run vo
 const FOUR = { parallelism: 4 }; // a processor with four threads, like the Linux laptop's
 
 test('resolveEngine: auto with all files is sherpa', () => {
-  assert.deepEqual(resolveEngine(undefined, DIR, all, FOUR), { engine: 'sherpa', settings: { modelsDir: DIR, threads: 2 }, reason: '' });
-  assert.deepEqual(resolveEngine({ engine: 'auto', threads: 4 }, DIR, all, FOUR), { engine: 'sherpa', settings: { modelsDir: DIR, threads: 4 }, reason: '' });
+  assert.deepEqual(withoutVoices(resolveEngine(undefined, DIR, all, FOUR)), { engine: 'sherpa', settings: { modelsDir: DIR, threads: 2 }, reason: '' });
+  assert.deepEqual(withoutVoices(resolveEngine({ engine: 'auto', threads: 4 }, DIR, all, FOUR)), { engine: 'sherpa', settings: { modelsDir: DIR, threads: 4 }, reason: '' });
 });
 
 test('resolveEngine: the default is half the processor\'s threads, at least 2 and at most 4', () => {
@@ -323,12 +401,55 @@ test('resolveEngine: none stays none, also with all files', () => {
 
 test('resolveEngine: a path is taken as it is, with speech.settings', () => {
   const file = path.join(path.sep, 'tests', 'fake-engine.js');
-  assert.deepEqual(resolveEngine({ engine: file, settings: { only: 'hear' } }, DIR, none), { engine: file, settings: { only: 'hear' }, reason: '' });
+  assert.deepEqual(withoutVoices(resolveEngine({ engine: file, settings: { only: 'hear' } }, DIR, none)), { engine: file, settings: { only: 'hear' }, reason: '' });
   assert.deepEqual(resolveEngine({ engine: file }, DIR, none).settings, {});
+});
+
+test('resolveEngine: a typing mistake in speech.engine is no path: voice is off and the reason names the word', () => {
+  const got = resolveEngine({ engine: 'sherpaa' }, DIR, all);
+  assert.deepEqual(withoutVoices(got), { engine: 'none', settings: {}, reason: 'The bridge\'s config.json names a speech engine that does not exist: "sherpaa". Use "auto" or "none".' });
+  assert.deepEqual(got.voices(), []);
+});
+
+test('resolveEngine: a path has a slash or ends in .js or .mjs', () => {
+  for (const engine of ['engines/mine', 'engines\\mine', 'mine.js', 'mine.mjs', path.join(path.sep, 'tests', 'fake-engine.js')]) {
+    assert.equal(resolveEngine({ engine }, DIR, none).engine, engine, engine);
+  }
+  for (const engine of ['mine', 'js', 'sherpa.json', 'Sherpa']) assert.equal(resolveEngine({ engine }, DIR, none).engine, 'none', engine);
 });
 
 test('resolveEngine: by default it looks at the real list of models', () => {
   assert.equal(resolveEngine(undefined, path.join(path.sep, 'no', 'such', 'folder')).engine, 'none');
+});
+
+test('resolveEngine: the real engine lists the voices whose files are there', () => {
+  const lacking = (dir, files) => (files && files[0].file.includes('lessac') ? ['x'] : []);
+  const { voices } = resolveEngine(undefined, DIR, lacking, FOUR);
+  assert.deepEqual(voices(), [{ id: 'amy', name: 'Amy' }, { id: 'ryan', name: 'Ryan' }]);
+});
+
+test('resolveEngine: the list is asked anew each time', () => {
+  let fetched = false;
+  const lacking = (dir, files) => (files && files[0].file.includes('ryan') && !fetched ? ['x'] : []);
+  const { voices } = resolveEngine(undefined, DIR, lacking, FOUR);
+  assert.deepEqual(voices().map((v) => v.id), ['amy', 'lessac']);
+  fetched = true;
+  assert.deepEqual(voices().map((v) => v.id), ['amy', 'ryan', 'lessac']);
+});
+
+test('resolveEngine: a stand-in engine lists the voices its settings name, Amy when they name none', () => {
+  const file = path.join(path.sep, 'tests', 'fake-engine.js');
+  const named = [{ id: 'amy', name: 'Amy' }, { id: 'ryan', name: 'Ryan' }];
+  assert.deepEqual(resolveEngine({ engine: file, settings: { voices: named } }, DIR, none).voices(), named);
+  for (const voices of [undefined, [], 'amy', [{ id: 'ryan' }], [{ id: '', name: 'Ryan' }], [{ id: 'ryan', name: 5 }], [null]]) {
+    assert.deepEqual(resolveEngine({ engine: file, settings: { voices } }, DIR, none).voices(), [{ id: 'amy', name: 'Amy' }], JSON.stringify(voices));
+  }
+  assert.deepEqual(resolveEngine({ engine: file }, DIR, none).voices(), [{ id: 'amy', name: 'Amy' }]);
+});
+
+test('resolveEngine: no engine, no voices', () => {
+  assert.deepEqual(resolveEngine({ engine: 'none' }, DIR, all).voices(), []);
+  assert.deepEqual(resolveEngine(undefined, DIR, none).voices(), []);
 });
 
 // ---- where the engine's process finds the packages' libraries ----

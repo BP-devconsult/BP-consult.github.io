@@ -1,7 +1,8 @@
 // What the controller buttons and the right thumbstick do, with fake controllers.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createControls, createStickScroll, stickRate, PUSH, LET_GO, HOLD, SLOWEST, FASTEST, LONGEST_FRAME } from '../src/controls.js';
+import { createControls, MAX_STEP } from '../src/controls.js';
+import { buttonsFor } from '../src/controls-list.js';
 
 /** A controller as the SDK hands it over: buttons that went down this frame, buttons that are held, the thumbstick. */
 function pad({ down = [], held = [], stick = { x: 0, y: 0 } } = {}) {
@@ -12,124 +13,30 @@ function pad({ down = [], held = [], stick = { x: 0, y: 0 } } = {}) {
   };
 }
 
-function setup({ inSession = true } = {}) {
+/** The room's chat, as far as the stick sees it: an offset that `scroll(rows)` moves, at an end it stops. */
+function setup({ inSession = true, at = 0 } = {}) {
   const calls = [];
-  const state = { inSession };
+  const state = { inSession, at, steps: [], asked: 0 };
   const controls = createControls({
     inSession: () => state.inSession,
     talk: (held) => calls.push(held ? 'talk' : 'quiet'),
-    nextSpace: () => calls.push('space'),
-    scroll: (step) => calls.push('scroll ' + step),
+    settings: () => calls.push('settings'),
+    scroll: (rows) => {
+      state.steps.push(rows);
+      const next = Math.min(100, Math.max(0, state.at - rows));
+      state.at = Math.abs(next - Math.round(next)) < 1e-6 ? Math.round(next) : next;
+    },
+    offset: () => { state.asked++; return state.at; },
   });
   return { controls, calls, state };
 }
 
-// ---------- the thumbstick: one row at once, then rows for as long as it is held ----------
-
-/** Feeds the stick value `y` from second `from` up to second `to`, at `fps` frames a second. Returns the rows, summed. */
-function hold(scroll, y, from, to, fps = 72) {
-  let rows = 0;
-  for (let i = 0; from + i / fps < to - 1e-9; i++) rows += scroll(y, from + i / fps);
-  return rows;
+/** Polls with the pads `pads` from second `from` up to second `to`, 72 frames a second. */
+function frames(controls, pads, from, to, fps = 72) {
+  for (let i = Math.round(from * fps); i < Math.round(to * fps); i++) controls.poll(pads, i / fps);
 }
-
-test('a stick at rest gives no row', () => {
-  const scroll = createStickScroll();
-  assert.equal(scroll(0, 0), 0);
-  assert.equal(hold(scroll, 0.2, 0, 3), 0);
-});
-
-test('a push up gives one row back at once', () => {
-  const scroll = createStickScroll();
-  assert.equal(scroll(-1, 0), -1);
-});
-
-test('a push down gives one row forward at once', () => {
-  const scroll = createStickScroll();
-  assert.equal(scroll(1, 0), 1);
-});
-
-test('a push held for less than HOLD gives no more rows, so a flick moves one row', () => {
-  const scroll = createStickScroll();
-  assert.equal(scroll(-1, 0), -1);
-  assert.equal(hold(scroll, -1, 1 / 72, HOLD - 0.01), 0);
-  assert.equal(scroll(0, HOLD - 0.005), 0);
-});
-
-test('a push held longer keeps scrolling: FASTEST rows a second when the stick is pushed all the way', () => {
-  const scroll = createStickScroll();
-  scroll(-1, 0);
-  const rows = hold(scroll, -1, 1 / 72, HOLD + 2);
-  assert.ok(Math.abs(rows + 2 * FASTEST) <= 1, String(rows));
-});
-
-test('pulled towards you and held, the stick scrolls forward the same way', () => {
-  const scroll = createStickScroll();
-  scroll(1, 0);
-  const rows = hold(scroll, 1, 1 / 72, HOLD + 1);
-  assert.ok(Math.abs(rows - FASTEST) <= 1, String(rows));
-});
-
-test('the further the stick is pushed, the faster it scrolls: from SLOWEST to FASTEST rows a second', () => {
-  assert.equal(stickRate(LET_GO), SLOWEST);
-  assert.equal(stickRate(1), FASTEST);
-  assert.equal(stickRate(-1), FASTEST);
-  let before = 0;
-  for (const y of [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]) {
-    assert.ok(stickRate(y) >= before, 'rate at ' + y);
-    before = stickRate(y);
-  }
-  assert.ok(stickRate(0.6) < FASTEST / 2, 'a stick pushed half way scrolls under half the top speed');
-  const scroll = createStickScroll();
-  scroll(-0.6, 0);
-  const rows = hold(scroll, -0.6, 1 / 72, HOLD + 2);
-  assert.ok(Math.abs(rows + 2 * stickRate(0.6)) <= 1, String(rows));
-});
-
-test('a stick pushed less than PUSH does nothing, however long', () => {
-  const scroll = createStickScroll();
-  assert.equal(hold(scroll, -(PUSH - 0.05), 0, 3), 0);
-  assert.equal(hold(scroll, PUSH - 0.05, 3, 6), 0);
-});
-
-test('easing off to between LET_GO and PUSH keeps the same push going, more slowly', () => {
-  const scroll = createStickScroll();
-  assert.equal(scroll(-1, 0), -1);
-  assert.equal(hold(scroll, -0.4, 1 / 72, HOLD - 0.01), 0); // no second row at once: it is the same push
-  const rows = hold(scroll, -0.4, HOLD, HOLD + 2);
-  assert.ok(Math.abs(rows + 2 * stickRate(0.4)) <= 1, String(rows));
-});
-
-test('the push ends when the stick is back under LET_GO: the next push gives its row at once again', () => {
-  const scroll = createStickScroll();
-  assert.equal(scroll(-1, 0), -1);
-  assert.equal(scroll(-0.2, 0.1), 0);
-  assert.equal(scroll(-1, 0.2), -1);
-  assert.equal(hold(scroll, -1, 0.2 + 1 / 72, 0.2 + HOLD - 0.01), 0); // and its own HOLD
-});
-
-test('a flick from up straight to down is a row in the new direction at once', () => {
-  const scroll = createStickScroll();
-  assert.equal(scroll(-1, 0), -1);
-  assert.equal(scroll(1, 0.05), 1);
-  assert.equal(hold(scroll, 1, 0.05 + 1 / 72, 0.05 + HOLD - 0.01), 0);
-});
-
-test('a frame that comes late moves at most LONGEST_FRAME of rows, not the whole wait', () => {
-  const scroll = createStickScroll();
-  scroll(-1, 0);
-  hold(scroll, -1, 1 / 72, HOLD + 0.5);
-  const rows = scroll(-1, HOLD + 5);
-  assert.ok(rows <= 0 && rows >= -Math.ceil(FASTEST * LONGEST_FRAME), String(rows));
-});
-
-test('a stick value that is no number counts as let go', () => {
-  const scroll = createStickScroll();
-  assert.equal(scroll(-1, 0), -1);
-  assert.equal(scroll(NaN, 0.1), 0);
-  assert.equal(scroll(undefined, 0.2), 0);
-  assert.equal(scroll(-1, 0.3), -1);
-});
+const flick = (y) => ({ left: pad(), right: pad({ stick: { x: 0, y } }) });
+const rest = { left: pad(), right: pad() };
 
 // ---------- buttons ----------
 
@@ -196,16 +103,24 @@ test('A or X talk, B and Y do not', () => {
   assert.deepEqual(calls, []);
 });
 
-test('B on the right controller switches to the next space', () => {
+test('B on the right controller opens Settings', () => {
   const { controls, calls } = setup();
   controls.poll({ left: pad(), right: pad({ down: ['b-button'] }) });
-  assert.deepEqual(calls, ['space']);
+  assert.deepEqual(calls, ['settings']);
 });
 
-test('Y on the left controller switches to the next space', () => {
+test('Y on the left controller opens Settings', () => {
   const { controls, calls } = setup();
   controls.poll({ left: pad({ down: ['y-button'] }), right: pad() });
-  assert.deepEqual(calls, ['space']);
+  assert.deepEqual(calls, ['settings']);
+});
+
+test('the buttons are the ones the list of controls names', () => {
+  const { controls, calls } = setup();
+  controls.poll({ left: pad({ down: [buttonsFor('settings')[0]] }), right: pad() });
+  assert.deepEqual(calls, ['settings']);
+  controls.poll({ left: pad(), right: pad({ held: [buttonsFor('talk')[0]] }) });
+  assert.deepEqual(calls, ['settings', 'talk']);
 });
 
 test('a frame without a new press does nothing', () => {
@@ -222,44 +137,63 @@ test('the trigger, the grip and a click of the stick do nothing here', () => {
   assert.deepEqual(calls, []);
 });
 
-// ---------- the right thumbstick scrolls the chat ----------
+// ---------- the right thumbstick glides the chat ----------
 
-test('the right stick pushed up scrolls one entry back at once, and on while it is held', () => {
-  const { controls, calls } = setup();
-  const up = { left: pad(), right: pad({ stick: { x: 0, y: -1 } }) };
-  controls.poll(up, 0);
-  controls.poll(up, 0.1);
-  assert.deepEqual(calls, ['scroll -1']);
-  for (let t = 0.2; t < HOLD + 1; t += 1 / 72) controls.poll(up, t);
-  const rows = calls.reduce((sum, call) => sum + Number(call.split(' ')[1]), 0);
-  assert.ok(rows <= -FASTEST && rows >= -(FASTEST + 2), String(rows));
+test('the right stick flicked up glides the chat one row back, in steps no larger than a third of a row', () => {
+  const { controls, state } = setup({ at: 0 });
+  frames(controls, flick(-1), 0, 0.1);
+  frames(controls, rest, 0.1, 1);
+  assert.equal(state.at, 1);
+  assert.ok(state.steps.length > 3);
+  assert.ok(state.steps.every((d) => d < 0 && d >= -(MAX_STEP + 1e-9)), state.steps.join(' '));
 });
 
-test('the right stick pushed down scrolls one entry forward', () => {
-  const { controls, calls } = setup();
-  controls.poll({ left: pad(), right: pad({ stick: { x: 0, y: 1 } }) }, 0);
-  assert.deepEqual(calls, ['scroll 1']);
+test('the right stick pulled down glides one row forward', () => {
+  const { controls, state } = setup({ at: 3 });
+  frames(controls, flick(1), 0, 0.1);
+  frames(controls, rest, 0.1, 1);
+  assert.equal(state.at, 2);
 });
 
-test('two pushes with the stick let go in between scroll two entries', () => {
-  const { controls, calls } = setup();
-  const up = { left: pad(), right: pad({ stick: { x: 0, y: -1 } }) };
-  const rest = { left: pad(), right: pad() };
-  controls.poll(up, 0);
-  controls.poll(rest, 0.1);
-  controls.poll(up, 0.2);
-  assert.deepEqual(calls, ['scroll -1', 'scroll -1']);
+test('two flicks with the stick let go in between glide two rows', () => {
+  const { controls, state } = setup({ at: 0 });
+  frames(controls, flick(-1), 0, 0.1);
+  frames(controls, rest, 0.1, 0.2);
+  frames(controls, flick(-1), 0.2, 0.3);
+  frames(controls, rest, 0.3, 1.5);
+  assert.equal(state.at, 2);
 });
 
-test('a push held while the session ends is over: in the next session the stick gives its row at once', () => {
-  const { controls, calls, state } = setup();
-  const up = { left: pad(), right: pad({ stick: { x: 0, y: -1 } }) };
-  controls.poll(up, 0);
+test('a push that is held scrolls on, and the chat rests on a whole row after the stick is let go', () => {
+  const { controls, state } = setup({ at: 0 });
+  frames(controls, flick(-1), 0, 1.5);
+  assert.ok(state.at > 5, String(state.at));
+  frames(controls, rest, 1.5, 2.5);
+  assert.ok(Number.isInteger(state.at), String(state.at));
+  const there = state.at;
+  frames(controls, rest, 2.5, 3);
+  assert.equal(state.at, there);
+});
+
+test('a scroll that is under way when the session ends still comes to rest on a whole row, and no button is read any more', () => {
+  const { controls, calls, state } = setup({ at: 0 });
+  frames(controls, flick(-1), 0, 0.6);
+  assert.ok(!Number.isInteger(state.at) || state.at > 0);
   state.inSession = false;
-  controls.poll(up, 0.1);
-  state.inSession = true;
-  controls.poll(up, 0.2);
-  assert.deepEqual(calls, ['scroll -1', 'scroll -1']);
+  const ended = state.at;
+  const stuck = { left: pad(), right: pad({ down: ['b-button'], stick: { x: 0, y: -1 } }) };
+  frames(controls, stuck, 0.6, 1.6);
+  assert.ok(Number.isInteger(state.at), String(state.at));
+  assert.ok(Math.abs(state.at - ended) < 1, state.at + ' from ' + ended);
+  assert.ok(!calls.includes('settings'));
+});
+
+test("the chat's offset is asked in every frame, also outside a session", () => {
+  const { controls, state } = setup({ inSession: false });
+  frames(controls, rest, 0, 0.5);
+  assert.equal(state.asked, 36);
+  controls.poll(undefined, 1);
+  assert.equal(state.asked, 37);
 });
 
 test('the left stick does nothing: the room has no walking', () => {
@@ -292,12 +226,15 @@ test('a hand, which has no thumbstick, is fine', () => {
 });
 
 test('outside a session nothing is read: the SDK keeps the last state of a controller after the session ended', () => {
-  const { controls, calls, state } = setup({ inSession: false });
+  const { controls, calls, state } = setup({ inSession: false, at: 5 });
   const frozen = { left: pad({ down: ['x-button', 'y-button'] }), right: pad({ down: ['a-button', 'b-button'], stick: { x: 0, y: -1 } }) };
-  controls.poll(frozen);
-  controls.poll(frozen);
+  controls.poll(frozen, 0);
+  controls.poll(frozen, 0.1);
   assert.deepEqual(calls, []);
+  assert.deepEqual(state.steps, [], 'the glide got a stick at rest');
+  assert.equal(state.at, 5);
   state.inSession = true;
-  controls.poll(frozen);
-  assert.deepEqual(calls.slice().sort(), ['scroll -1', 'space', 'space', 'talk']);
+  controls.poll(frozen, 0.2);
+  assert.deepEqual(calls.slice().sort(), ['settings', 'settings', 'talk']);
+  assert.equal(state.steps.length, 1);
 });

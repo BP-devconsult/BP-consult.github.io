@@ -44,10 +44,12 @@ export function awake(context) {
  * @returns {{
  *   on: boolean,                 // the microphone is open
  *   rate(): number,              // samples a second of the pieces, 0 while closed
- *   level(): number,             // 0 to 1, 0 while closed
+ *   muted: boolean,              // the microphone is open and one of its tracks is muted: it sends silence
+   level(): number,             // 0 to 1, 0 while closed
  *   open(): Promise<boolean>,    // asks the browser if need be; resolves to whether the microphone is open now
  *   close(): void,
  *   onBlock: null | ((samples: Float32Array) => void),   // every piece of sound while the microphone is open
+ *   onMute: null | (() => void),                          // a track of the microphone that is open now tells `mute`
  * }}
  */
 export function createMic({ getUserMedia, audioContext, workletUrl, AudioWorkletNodeCtor = globalThis.AudioWorkletNode, inSession, later, ui }) {
@@ -110,7 +112,12 @@ export function createMic({ getUserMedia, audioContext, workletUrl, AudioWorklet
         mic.close();
         ui.notice('Mic problem', 'The microphone stopped by itself. The room asks for it again the next time you talk.');
       };
-      for (const track of stream.getTracks()) track.addEventListener('ended', gone);
+      // A microphone can also be muted: by the system, or by a button on a headset. It stays open and sends silence.
+      const quiet = () => {
+        if (!open || open.stream !== stream) return;
+        if (mic.onMute) mic.onMute();
+      };
+      for (const track of stream.getTracks()) { track.addEventListener('ended', gone); track.addEventListener('mute', quiet); }
       open = { stream, context, source, analyser, recorder, silent };
     } catch (e) {
       stopTracks(stream); // never leave the microphone open behind a failure
@@ -124,8 +131,11 @@ export function createMic({ getUserMedia, audioContext, workletUrl, AudioWorklet
 
   const mic = {
     onBlock: null,
+    onMute: null,
 
     get on() { return open !== null; },
+
+    get muted() { return open !== null && open.stream.getTracks().some((track) => track.muted === true); },
 
     rate() { return open ? open.context.sampleRate : 0; },
 

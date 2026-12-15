@@ -10,9 +10,9 @@ function setup({ state = 'idle', speaking = false, micLevel = 0.3, voiceLevel = 
     state,
     heard: (...a) => log.push('talk.heard ' + JSON.stringify(a)),
     answered: () => log.push('talk.answered'),
-    press: () => log.push('talk.press'),
+    press: (by) => log.push('talk.press ' + by),
     release: () => log.push('talk.release'),
-    offline: () => log.push('talk.offline'),
+    offline: (problem) => log.push('talk.offline ' + JSON.stringify(problem)),
   };
   const player = {
     speaking,
@@ -20,6 +20,7 @@ function setup({ state = 'idle', speaking = false, micLevel = 0.3, voiceLevel = 
     audio: (id, pcm) => log.push(`player.audio ${id} ${pcm.length}`),
     end: (...a) => log.push('player.end ' + JSON.stringify(a)),
     stop: () => log.push('player.stop'),
+    finish: () => log.push('player.finish'),
     level: () => voiceLevel,
   };
   const link = { voice: { hear: true, speak: speaks, problem: '' }, voiceStop: () => log.push('voiceStop') };
@@ -70,22 +71,22 @@ test('a voice that ended with a problem says so', () => {
   assert.deepEqual(t.log, ['player.end [1]', 'notice Voice problem | The speech engine stopped.']);
 });
 
-test('a bridge that cannot hear any more ends the talk', () => {
+test('a bridge that cannot hear any more ends the talk, and hands on its reason', () => {
   const t = setup({ state: 'listening' });
   t.voice.bridge({ hear: false, speak: true, problem: 'This engine cannot hear.' });
-  assert.deepEqual(t.log, ['talk.offline']);
+  assert.deepEqual(t.log, ['talk.offline "This engine cannot hear."']);
 });
 
-test('a bridge that cannot speak any more silences the voice: its end would never come', () => {
+test('a bridge that cannot speak any more lets what has arrived play out', () => {
   const t = setup({ speaking: true });
   t.voice.bridge({ hear: true, speak: false, problem: '' });
-  assert.deepEqual(t.log, ['player.stop']);
+  assert.deepEqual(t.log, ['player.finish']);
 });
 
 test('a connection that dropped does both, and a bridge that can do both changes nothing', () => {
   const gone = setup();
   gone.voice.bridge({ hear: false, speak: false, problem: '' });
-  assert.deepEqual(gone.log, ['talk.offline', 'player.stop']);
+  assert.deepEqual(gone.log, ['talk.offline ""', 'player.finish']);
   const fine = setup();
   fine.voice.bridge({ hear: true, speak: true, problem: '' });
   assert.deepEqual(fine.log, []);
@@ -117,13 +118,54 @@ test('the orb reads the state anew every time', () => {
   assert.equal(t.voice.orbState(), 'speaking');
 });
 
+// ---------- the bubble at the wrist ----------
+
+test('the bubble rests while nothing goes on', () => {
+  assert.equal(setup({ state: 'idle' }).voice.bubbleState(), 'idle');
+});
+
+test('the bubble shows that the microphone is starting, then that the room listens', () => {
+  const t = setup({ state: 'opening' });
+  assert.equal(t.voice.bubbleState(), 'starting');
+  t.talk.state = 'listening';
+  assert.equal(t.voice.bubbleState(), 'listening');
+});
+
+test('after the release the bubble shows "sending" until the bridge has the words, then "answer"', () => {
+  const t = setup({ state: 'thinking' });
+  t.talk.understood = false;
+  assert.equal(t.voice.bubbleState(), 'sending');
+  t.talk.understood = true;
+  assert.equal(t.voice.bubbleState(), 'answer');
+});
+
+test('while the voice of an answer is due the bubble shows "answer", and it rests once the orb speaks', () => {
+  const t = setup();
+  t.voice.said();
+  assert.equal(t.voice.bubbleState(), 'answer');
+  t.voice.voiceStart(1, 22050);
+  t.player.speaking = true;
+  assert.equal(t.voice.bubbleState(), 'idle', 'the answer is there: the bubble rests while the orb speaks');
+  const late = setup();
+  late.voice.said();
+  late.clock.now += VOICE_WAIT_MS;
+  assert.equal(late.voice.bubbleState(), 'idle', 'the voice never came');
+});
+
 // ---------- the talk button ----------
 
 test('the talk button, wherever it is: held is a press, let go a release', () => {
   const t = setup();
   t.voice.hold(true);
   t.voice.hold(false);
-  assert.deepEqual(t.log, ['talk.press', 'talk.release']);
+  assert.deepEqual(t.log, ['talk.press controller', 'talk.release']);
+});
+
+test('the talk button hands on who pressed it', () => {
+  const t = setup();
+  t.voice.hold(true, 'hand');
+  t.voice.hold(true);
+  assert.deepEqual(t.log, ['talk.press hand', 'talk.press controller']);
 });
 
 // ---------- between the written answer and its voice ----------

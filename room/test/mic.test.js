@@ -20,9 +20,11 @@ function setup({ inSession = false, refuse = null, noAudio = false, noWorklet = 
 
   // Like a browser's track: stop() ends it without a word; when it ends by itself, its 'ended' listeners are called.
   const track = () => ({
-    stopped: false, heard: {},
+    stopped: false, heard: {}, muted: false,
     stop() { this.stopped = true; },
     addEventListener(type, fn) { (this.heard[type] ||= []).push(fn); },
+    /** The system or a headset button mutes the microphone: the track stays and sends silence. */
+    mutes() { this.muted = true; for (const fn of this.heard.mute || []) fn({ type: 'mute' }); },
     /** The microphone goes away under the page: unplugged, or taken by the system. */
     endsByItself() { this.stopped = true; for (const fn of this.heard.ended || []) fn({ type: 'ended' }); },
   });
@@ -538,4 +540,37 @@ test('open on an open microphone starts no wait', async () => {
   await open();
   await mic.open();
   assert.equal(made.timers.length, 1);
+});
+
+test('a microphone whose track is muted says so, and tells when it happens', async () => {
+  const t = setup();
+  const told = [];
+  t.mic.onMute = () => told.push('mute');
+  await t.open();
+  assert.equal(t.mic.muted, false);
+  t.made.streams[0].tracks[1].mutes();
+  assert.equal(t.mic.muted, true);
+  assert.deepEqual(told, ['mute']);
+});
+
+test('an older microphone\'s mute is told to nobody', async () => {
+  const t = setup();
+  const told = [];
+  t.mic.onMute = () => told.push('mute');
+  await t.open();
+  t.mic.close();
+  t.made.streams[0].tracks[0].mutes();
+  assert.deepEqual(told, []);
+  await t.open();
+  t.made.streams[0].tracks[1].mutes(); // the first stream again: still not the one that is open
+  assert.deepEqual(told, []);
+  assert.equal(t.mic.muted, false, 'the new microphone is not muted');
+});
+
+test('a closed microphone is not muted', async () => {
+  const t = setup();
+  await t.open();
+  t.made.streams[0].tracks[0].mutes();
+  t.mic.close();
+  assert.equal(t.mic.muted, false);
 });

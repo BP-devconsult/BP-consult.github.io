@@ -12,7 +12,7 @@ import { once } from 'node:events';
  */
 export const MODELS = JSON.parse(fs.readFileSync(new URL('./models.json', import.meta.url), 'utf8'));
 
-const megabytes = (bytes) => (bytes < 100_000 ? (bytes / 1000).toFixed(1) + ' kB' : (bytes / 1_000_000).toFixed(1) + ' MB');
+export const megabytes = (bytes) => (bytes < 100_000 ? (bytes / 1000).toFixed(1) + ' kB' : (bytes / 1_000_000).toFixed(1) + ' MB');
 
 /** Where an entry's file lies. A path that would leave the folder is refused. */
 function placeOf(dir, entry) {
@@ -53,28 +53,34 @@ async function fetchOne(entry, place, fetch, log) {
   const part = place + '.part';
   await fs.promises.mkdir(path.dirname(place), { recursive: true });
   let out = null;
+  let unwritable = null; // what the system said when the .part file could not be opened or written
   try {
     const answer = await fetch(entry.url, { redirect: 'follow' });
     if (!answer.ok || !answer.body) throw new Error(`the address answered ${answer.status}`);
     out = fs.createWriteStream(part);
+    // A file that cannot be opened or written ends the fetch like any other failure: nothing waits for it forever.
+    const broken = new Promise((_, reject) => out.on('error', (e) => { unwritable = e; reject(e); }));
+    broken.catch(() => {});
     let size = 0;
     let told = 0;
     for await (const chunk of answer.body) {
       print.hash.update(chunk);
       size += chunk.length;
-      if (!out.write(chunk)) await once(out, 'drain');
+      if (unwritable) throw unwritable;
+      if (!out.write(chunk)) await Promise.race([once(out, 'drain'), broken]);
       const quarter = Math.floor((4 * size) / entry.bytes);
       if (entry.bytes > 20_000_000 && quarter > told && quarter < 4) { told = quarter; log(`  ${entry.file}: ${quarter * 25}%`); }
     }
     out.end();
-    await once(out, 'finish');
+    await Promise.race([once(out, 'finish'), broken]);
     if (size !== entry.bytes) throw new Error(`it has ${size} bytes where ${entry.bytes} were expected (another size)`);
     if (print.hash.digest('hex') !== print.expected) throw new Error('its fingerprint differs from the expected one, so it is not the expected file');
     await fs.promises.rename(part, place);
   } catch (e) {
-    if (out) { out.destroy(); await once(out, 'close').catch(() => {}); }
-    await fs.promises.rm(part, { force: true });
-    throw new Error(`${entry.file}: ${e.message || e}. Nothing of it was kept.`);
+    if (out) { const closing = out.closed ? Promise.resolve() : once(out, 'close'); out.destroy(); await closing.catch(() => {}); }
+    await fs.promises.rm(part, { force: true }).catch(() => {}); // what stands there may be no file at all
+    const why = e === unwritable ? `it could not be written into the models folder. The system said: ${e.message || e}` : e.message || e;
+    throw new Error(`${entry.file}: ${why}. Nothing of it was kept.`);
   }
 }
 
@@ -104,8 +110,11 @@ export async function fetchModels({ dir, list = MODELS, fetch = globalThis.fetch
  */
 export async function setup({ dir, list = MODELS, fetch = globalThis.fetch, print = console.log }) {
   try {
-    const total = list.reduce((sum, entry) => sum + entry.bytes, 0);
-    print(`Speech models for the bridge: ${list.length} files, ${megabytes(total)}, into ${dir}`);
+    const absent = missing(dir, list);
+    const bytes = list.filter((entry) => absent.includes(entry.file)).reduce((sum, entry) => sum + entry.bytes, 0);
+    print(absent.length > 0
+      ? `Speech models for the bridge: ${absent.length} of ${list.length} files to fetch, ${megabytes(bytes)}, into ${dir}`
+      : `Speech models for the bridge: all ${list.length} files are here already, in ${dir}`);
     const { fetched, kept } = await fetchModels({ dir, list, fetch, log: print });
     print(`Done: ${fetched.length} fetched, ${kept.length} kept.`);
     print('Next: npm run voice-check');

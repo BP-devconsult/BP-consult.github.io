@@ -7,8 +7,10 @@
  *   entries: {n: number, author: string, text: string}[],
  *   offset: number,
  *   view(rows: number): {n: number, author: string, text: string}[],
+ *   window(rows: number): {lines: {n: number, author: string, text: string}[], shift: number},
  *   scroll(delta: number, rows: number): number,
- *   onChange(fn: () => void): () => void,
+ *   glide(delta: number, rows: number): number,
+ *   onChange(fn: (kind: 'lines' | 'shift') => void): () => void,
  * }}
  */
 /**
@@ -44,8 +46,9 @@ export function createChatLog({ max = 200, wrap = 0, measure } = {}) {
   const entries = [];
   const listeners = new Set();
   let count = 0;
-  let offset = 0; // how many entries the window is moved back from the newest
-  const changed = () => { for (const fn of [...listeners]) fn(); };
+  let offset = 0; // how many entries the window is moved back from the newest (a part of an entry while the chat glides)
+  // kind: 'lines' = other lines are to be drawn, 'shift' = the same lines only moved
+  const changed = (kind) => { for (const fn of [...listeners]) fn(kind); };
 
   return {
     entries,
@@ -62,21 +65,44 @@ export function createChatLog({ max = 200, wrap = 0, measure } = {}) {
       entries.push(...made);
       if (entries.length > max) entries.splice(0, entries.length - max);
       offset = 0;
-      changed();
+      changed('lines');
       return made[0];
     },
 
-    /** The `rows` entries in the window, oldest first. */
+    /** The `rows` entries in the window, oldest first, counted from the whole row at or under the offset. */
     view(rows) {
-      const end = entries.length - offset;
+      const end = entries.length - Math.floor(offset);
       return entries.slice(Math.max(0, end - rows), end);
     },
 
-    /** Moves the window: a negative delta goes back to older entries, a positive one forward. Returns the offset. */
+    /**
+     * What to draw while the chat glides: the lines of `view` and one more above them (when there is one), and
+     * `shift`, how far they are moved down, as a part of a row (0 to under 1).
+     */
+    window(rows) {
+      const base = Math.floor(offset);
+      const end = entries.length - base;
+      return { lines: entries.slice(Math.max(0, end - rows - 1), end), shift: offset - base };
+    },
+
+    /** Moves the window by whole rows from the nearest whole row: a negative delta goes back to older entries. Returns the offset. */
     scroll(delta, rows) {
       const most = Math.max(0, entries.length - rows);
-      const next = Math.min(most, Math.max(0, offset - Math.trunc(delta)));
-      if (next !== offset) { offset = next; changed(); }
+      const next = Math.min(most, Math.max(0, Math.round(offset) - Math.trunc(delta)));
+      if (next !== offset) { offset = next; changed('lines'); }
+      return offset;
+    },
+
+    /** Moves the window by a part of a row: a negative delta goes back to older entries. Returns the offset. */
+    glide(delta, rows) {
+      if (!Number.isFinite(delta)) return offset;
+      const most = Math.max(0, entries.length - rows);
+      let next = Math.min(most, Math.max(0, offset - delta));
+      if (Math.abs(next - Math.round(next)) < 1e-6) next = Math.round(next);
+      if (next === offset) return offset;
+      const kind = Math.floor(next) === Math.floor(offset) ? 'shift' : 'lines';
+      offset = next;
+      changed(kind);
       return offset;
     },
 

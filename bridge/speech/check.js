@@ -5,6 +5,7 @@
 // engine before the headset, so each step prints a line of its own.
 // The command itself is ../voice-check.js; this is its logic, so that a test can run it.
 import { STARTING } from './index.js';
+import { DEFAULT_VOICE } from './voices.js';
 
 export const SENTENCE = 'The quick brown fox jumps over the lazy dog.';
 /** How many of the sentence's nine words have to come back. */
@@ -68,12 +69,12 @@ export function atRate(sound, from, to) {
   return out;
 }
 
-/** Speaks `text` to its end: the sound, its rate, how many pieces it came in, and how long that took. */
-async function spoken(speech, text, clock) {
+/** Speaks `text` (with the voice `voice`, the engine's own when none) to its end: the sound, its rate, how many pieces it came in, and how long that took. */
+async function spoken(speech, text, clock, voice = '') {
   const pieces = [];
   let rate = 0;
   const started = clock();
-  await speech.speak(text, (pcm, itsRate) => { pieces.push(pcm); rate = itsRate; }).done;
+  await speech.speak(text, (pcm, itsRate) => { pieces.push(pcm); rate = itsRate; }, { voice }).done;
   const sound = new Int16Array(pieces.reduce((n, piece) => n + piece.length, 0));
   let at = 0;
   for (const piece of pieces) { sound.set(piece, at); at += piece.length; }
@@ -85,9 +86,11 @@ async function spoken(speech, text, clock) {
  * @param print   (line) => void
  * @param waitMs  how long the engine may take to load
  * @param clock   () => milliseconds: what the times in the lines are measured with (a test hands in its own)
+ * @param voices  [{ id, name }]: the voices that can be spoken with (resolveEngine's `voices()`). Each one but Amy,
+ *                whose turn is the first step, says the sentence as well
  * @returns {Promise<number>}  the command's exit code: 0 when the voice was heard again and every step passed, else 1
  */
-export async function check({ speech, print = console.log, waitMs = 120_000, clock = Date.now }) {
+export async function check({ speech, print = console.log, waitMs = 120_000, clock = Date.now, voices = [] }) {
   const failed = (reason) => { print(reason); print('The voice check failed.'); return 1; };
   try {
     // Loading the models takes a moment; anything else that is not "ready" will not get better by waiting.
@@ -170,6 +173,21 @@ export async function check({ speech, print = console.log, waitMs = 120_000, clo
       if (again.sound.length === 0) return 'After a stop the voice made no sound.';
       print(`Spoke again after the stop: ${seconds(again.length * 1000)} s of sound`);
     });
+
+    // Each other voice says the sentence, and the ears have to hear it: a voice whose model does not match its
+    // tokens, say, speaks nonsense that only a listener notices.
+    for (const voice of voices.filter(({ id }) => id !== DEFAULT_VOICE)) {
+      await tried(`The voice ${voice.name}`, async () => {
+        const own = await spoken(speech, SENTENCE, clock, voice.id);
+        if (own.sound.length === 0 || !(own.rate > 0)) return `The voice ${voice.name} made no sound.`;
+        print(`Spoke as ${voice.name}: ${seconds(own.length * 1000)} s of sound, made in ${seconds(own.ms)} s`);
+        const began = clock();
+        const text = String(await speech.transcribe(own.sound, own.rate)).trim();
+        const came = wordsBack(SENTENCE, text);
+        print(`Heard ${voice.name}: ${came} of ${all} words came back (in ${seconds(clock() - began)} s)`);
+        if (came < ENOUGH) return `The voice ${voice.name} was not understood: only ${came} of ${all} words came back.`;
+      });
+    }
 
     if (problems.length > 0) {
       for (const problem of problems) print('Problem: ' + problem);

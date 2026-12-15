@@ -5,10 +5,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { EARLY_SECONDS, MAX_SPOKEN_CHARS, MAX_TALK_SECONDS, MIN_TALK_SECONDS, QUIET, createVoiceSession } from '../voice.js';
+import { EARLY_SECONDS, MAX_FRAMES, MAX_HEARING, MAX_SPOKEN_CHARS, MAX_TALK_SECONDS, MIN_TALK_SECONDS, QUIET, SAMPLE_AGENT, addFrame, createVoiceSession, sampleText, spokenPart } from '../voice.js';
 import { TAIL_SECONDS } from '../speech/pieces.js';
 import { createSpeech } from '../speech/index.js';
-import { frame, readFrame } from '../speech/pcm.js';
+import { frame, levelOf, loudest, readFrame } from '../speech/pcm.js';
 import { spokenSamples } from './fixtures/fake-engine.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -34,8 +34,8 @@ function speechLike({ state = { hear: true, speak: true, problem: '' }, hears = 
     calls,
     state: () => ({ ...state }),
     transcribe(pcm, rate) { calls.transcribed.push([pcm, rate]); return Promise.resolve().then(() => hears(pcm, rate)); },
-    speak(text, onAudio) {
-      const spoken = { text, onAudio, stops: 0 };
+    speak(text, onAudio, { voice } = {}) {
+      const spoken = { text, onAudio, voice, stops: 0 };
       spoken.done = new Promise((resolve, reject) => { spoken.finish = resolve; spoken.fail = reject; });
       calls.spoken.push(spoken);
       return { done: spoken.done, stop() { spoken.stops++; if (stopFinishes) spoken.finish(); } };
@@ -44,9 +44,11 @@ function speechLike({ state = { hear: true, speak: true, problem: '' }, hears = 
 }
 
 /** A session that notes what it sends: `sent` the messages, `frames` the sound, `heard` what onHeard was given. */
-function sessionFor(speech) {
-  const got = { sent: [], frames: [], heard: [] };
-  got.session = createVoiceSession({ send: (m) => got.sent.push(m), sendBinary: (data) => got.frames.push(data), speech, onHeard: (text) => got.heard.push(text) });
+function sessionFor(speech, extra = {}) {
+  const got = { sent: [], frames: [], heard: [], logged: [] };
+  got.session = createVoiceSession({ send: (m) => got.sent.push(m), sendBinary: (data) => got.frames.push(data), speech, onHeard: (text) => got.heard.push(text), log: (line) => got.logged.push(line), ...extra });
+  /** What the session logged, without the line of numbers each talk leaves. */
+  got.voiceLines = () => got.logged.filter((line) => !line.startsWith('talk:'));
   /** A whole talk: start, the sound in frames of a tenth of a second, end. */
   got.talk = (id, pcm, rate) => {
     got.session.message({ type: 'talk_start', id, rate });
@@ -509,13 +511,39 @@ test('texts wait their turn, each with an id of its own', async () => {
   ]);
 });
 
-test('a long text is cut to 1000 characters', () => {
+test('a long text is cut at a sentence end', () => {
   const speech = speechLike();
   const { session } = sessionFor(speech);
-  session.say('bridge', 'word '.repeat(400));
-  assert.equal(speech.calls.spoken[0].text.length <= 1000, true);
-  assert.equal(speech.calls.spoken[0].text.length >= 990, true);
-  assert.ok('word '.repeat(400).startsWith(speech.calls.spoken[0].text));
+  const first = 'a'.repeat(899) + '.';
+  session.say('bridge', first + ' ' + 'word '.repeat(60)); // 1200 characters
+  const spoken = speech.calls.spoken[0].text;
+  assert.equal(spoken.length, 900);
+  assert.ok(spoken.endsWith('.'));
+});
+
+test('a long text with no sentence end in its second half is cut at a space', () => {
+  const speech = speechLike();
+  const { session } = sessionFor(speech);
+  const text = 'Short one. ' + 'word '.repeat(400);
+  session.say('bridge', text);
+  const spoken = speech.calls.spoken[0].text;
+  assert.ok(spoken.length <= 1000 && spoken.length >= 990, String(spoken.length));
+  assert.ok(!spoken.endsWith(' ') && spoken.endsWith('word'), 'no cut word, no space at the end');
+  assert.ok(text.startsWith(spoken + ' '));
+});
+
+test('one word of 1500 letters is cut at 1000', () => {
+  const speech = speechLike();
+  const { session } = sessionFor(speech);
+  session.say('bridge', 'w'.repeat(1500));
+  assert.equal(speech.calls.spoken[0].text, 'w'.repeat(1000));
+});
+
+test('spokenPart: short text is trimmed, a sentence end needs a space or the end after it', () => {
+  assert.equal(spokenPart('  Hi there.  '), 'Hi there.');
+  assert.equal(spokenPart(null), '');
+  const text = 'x'.repeat(700) + '3.14' + 'y'.repeat(100) + ' ' + 'z'.repeat(400); // a point inside a number is no sentence end
+  assert.equal(spokenPart(text).length, 804);
 });
 
 test('nothing to say, nothing spoken', async () => {
@@ -571,6 +599,21 @@ test('voice_stop with nothing being spoken does nothing', async () => {
   assert.equal(session.message({ type: 'voice_stop' }), true);
   await turn();
   assert.deepEqual(sent, []);
+});
+
+test('an engine failure that holds the spoken text reaches the log without it, and the room is told a plain problem', async () => {
+  const speech = speechLike();
+  const got = sessionFor(speech);
+  got.session.say('bridge', 'My secret sentence.');
+  speech.calls.spoken[0].onAudio(sound(0.1, 22050), 22050);
+  speech.calls.spoken[0].fail(new Error('could not speak "My secret sentence."\n  second line of the failure'));
+  await turn();
+  const end = got.sent.find((m) => m.type === 'voice_end');
+  assert.ok(end && typeof end.problem === 'string' && end.problem !== '', JSON.stringify(got.sent));
+  assert.ok(!/secret|second line|\n/.test(end.problem), end.problem);
+  const lines = got.voiceLines();
+  assert.ok(lines.length > 0, 'the failure is logged');
+  assert.ok(lines.every((line) => !line.includes('secret') && !line.includes('second line')), lines.join(' | '));
 });
 
 test('an engine failure while speaking becomes voice_end with a problem, and the next text is tried', async () => {
@@ -657,6 +700,116 @@ test('messages that are not voice\'s are left to the bridge', () => {
   assert.deepEqual(sent, []);
 });
 
+// ---- the voice a room speaks with ----
+const AMY = { id: 'amy', name: 'Amy' }, RYAN = { id: 'ryan', name: 'Ryan' };
+/** A list of voices the test can change: `list.now` is what is installed. */
+const installed = (...now) => { const list = { now, get: () => list.now }; return list; };
+
+test('voices_list answers the voices and the one in use', () => {
+  const { session, sent } = sessionFor(speechLike(), { voices: installed(AMY, RYAN).get });
+  assert.equal(session.message({ type: 'voices_list' }), true);
+  assert.deepEqual(sent, [{ type: 'voices', voices: [AMY, RYAN], voiceId: 'amy' }]);
+});
+
+test('voice_set picks a voice for this room only and answers with the list', () => {
+  const list = installed(AMY, RYAN).get;
+  const a = sessionFor(speechLike(), { voices: list }), b = sessionFor(speechLike(), { voices: list });
+  assert.equal(a.session.message({ type: 'voice_set', voiceId: 'ryan' }), true);
+  assert.deepEqual(a.sent, [{ type: 'voices', voices: [AMY, RYAN], voiceId: 'ryan' }]);
+  b.session.message({ type: 'voices_list' });
+  assert.deepEqual(b.sent, [{ type: 'voices', voices: [AMY, RYAN], voiceId: 'amy' }]);
+});
+
+test('voice_set with a voice that is not listed changes nothing and still answers', () => {
+  const { session, sent } = sessionFor(speechLike(), { voices: installed(AMY, RYAN).get });
+  session.message({ type: 'voice_set', voiceId: 'ryan' });
+  sent.length = 0;
+  for (const m of [{ type: 'voice_set', voiceId: 'nobody' }, { type: 'voice_set', voiceId: 7 }, { type: 'voice_set' }]) assert.equal(session.message(m), true, JSON.stringify(m));
+  assert.deepEqual(sent, Array(3).fill({ type: 'voices', voices: [AMY, RYAN], voiceId: 'ryan' }));
+});
+
+test('a text is spoken with the voice in use', () => {
+  const speech = speechLike();
+  const { session } = sessionFor(speech, { voices: installed(AMY, RYAN).get });
+  session.say('bridge', 'One.');
+  session.message({ type: 'voice_set', voiceId: 'ryan' });
+  session.say('bridge', 'Two.');
+  speech.calls.spoken[0].finish();
+  return turn().then(() => assert.deepEqual(speech.calls.spoken.map((s) => [s.text, s.voice]), [['One.', 'amy'], ['Two.', 'ryan']]));
+});
+
+test('a chosen voice that is no longer there gives way to Amy', () => {
+  const speech = speechLike();
+  const list = installed(AMY, RYAN);
+  const { session, sent } = sessionFor(speech, { voices: list.get });
+  session.message({ type: 'voice_set', voiceId: 'ryan' });
+  list.now = [AMY];
+  session.say('bridge', 'Hello.');
+  assert.equal(speech.calls.spoken[0].voice, 'amy');
+  sent.length = 0;
+  session.message({ type: 'voices_list' });
+  assert.deepEqual(sent, [{ type: 'voices', voices: [AMY], voiceId: 'amy' }]);
+});
+
+test('with no voice on the computer the list is empty and no voice is in use', () => {
+  const { session, sent } = sessionFor(speechLike());
+  session.message({ type: 'voices_list' });
+  assert.deepEqual(sent, [{ type: 'voices', voices: [], voiceId: '' }]);
+});
+
+test('voice_sample stops what is spoken, speaks the sample with that voice, and changes no choice', async () => {
+  const speech = speechLike();
+  const { session, sent } = sessionFor(speech, { voices: installed(AMY, RYAN).get });
+  session.say('bridge', 'Something long.');
+  session.say('bridge', 'Never spoken.');
+  speech.calls.spoken[0].onAudio(sound(0.1, 22050), 22050);
+  assert.equal(session.message({ type: 'voice_sample', voiceId: 'ryan' }), true);
+  await turn();
+  assert.equal(speech.calls.spoken[0].stops, 1, 'what was spoken is stopped');
+  assert.deepEqual(speech.calls.spoken.map((s) => [s.text, s.voice]), [['Something long.', 'amy'], ['Hello, I am Ryan. This is how I sound.', 'ryan']]);
+  assert.equal(sampleText('Ryan'), 'Hello, I am Ryan. This is how I sound.');
+  speech.calls.spoken[1].onAudio(sound(0.1, 22050), 22050);
+  assert.deepEqual(sent.filter((m) => m.type === 'voice_start').map((m) => m.agent), ['bridge', SAMPLE_AGENT]);
+  assert.equal(SAMPLE_AGENT, 'sample');
+  speech.calls.spoken[1].finish();
+  await turn();
+  sent.length = 0;
+  session.message({ type: 'voices_list' });
+  assert.deepEqual(sent, [{ type: 'voices', voices: [AMY, RYAN], voiceId: 'amy' }]);
+  assert.equal(speech.calls.spoken.length, 2, 'the text that waited was never spoken');
+});
+
+test('voice_sample for a voice that is not listed speaks nothing and answers with the list', () => {
+  const speech = speechLike();
+  const { session, sent } = sessionFor(speech, { voices: installed(AMY).get });
+  for (const m of [{ type: 'voice_sample', voiceId: 'ryan' }, { type: 'voice_sample' }]) assert.equal(session.message(m), true);
+  assert.deepEqual(speech.calls.spoken, []);
+  assert.deepEqual(sent, Array(2).fill({ type: 'voices', voices: [AMY], voiceId: 'amy' }));
+});
+
+test('the engine\'s own words never reach the room', async () => {
+  const raw = "ENOENT: no such file or directory, open 'x'", rawSpeak = 'TypeError: x is not a function';
+  const speech = speechLike({ hears: () => Promise.reject(new Error(raw)) });
+  const got = sessionFor(speech);
+  got.talk(1, sound(1, 16000), 16000);
+  await turn(); await turn();
+  assert.deepEqual(got.sent, [{ type: 'heard', id: 1, text: '', problem: 'The bridge could not hear that. Say it again.' }]);
+  assert.deepEqual(got.voiceLines(), ['voice: ' + raw]);
+  got.sent.length = 0;
+  got.session.say('bridge', 'Hi.');
+  speech.calls.spoken[0].onAudio(sound(0.1, 22050), 22050);
+  speech.calls.spoken[0].fail(new Error(rawSpeak));
+  await turn();
+  assert.deepEqual(got.sent.pop(), { type: 'voice_end', id: 1, problem: 'The bridge could not speak this answer. Its text is in the chat.' });
+  assert.deepEqual(got.voiceLines(), ['voice: ' + raw, 'voice: ' + rawSpeak]);
+  // a failure in plain words is passed on and logs nothing
+  got.session.say('bridge', 'Again.');
+  speech.calls.spoken[1].fail(new Error('The speech engine took too long.'));
+  await turn();
+  assert.deepEqual(got.sent.pop(), { type: 'voice_end', id: 2, problem: 'The speech engine took too long.' });
+  assert.equal(got.voiceLines().length, 2);
+});
+
 // ---- two rooms on one bridge: the PC's browser and the headset share one engine ----
 /** The real speech service with the stand-in engine, which takes 50 ms for each tenth of a second it speaks. */
 function realSpeech(t) {
@@ -707,4 +860,112 @@ test('two rooms: a talk in one is answered in that one only', async (t) => {
   assert.ok(await until(() => a.sent.length > 0));
   assert.deepEqual(a.sent, [{ type: 'heard', id: 1, text: 'heard 1.0 s at 16000 Hz, level 0.50' }]);
   assert.deepEqual(b.sent, []);
+});
+
+/** `seconds` of silence with a tone of 0.4 s at second `at`: one short word in a long quiet hold. */
+function shortWordInSilence(rate, seconds = 20, at = 10, amplitude = 900) {
+  const pcm = new Int16Array(seconds * rate);
+  for (let i = 0; i < 0.4 * rate; i++) pcm[at * rate + i] = Math.round(amplitude * Math.sin(2 * Math.PI * 440 * i / rate));
+  return pcm;
+}
+
+test('one short word in a long quiet hold is heard', async () => {
+  for (const [seconds, at, amplitude] of [[20, 10, 900], [16, 8, 800]]) { // the second stays under 17 s: it is heard when the button is let go
+    const speech = speechLike();
+    const got = sessionFor(speech);
+    const pcm = shortWordInSilence(16000, seconds, at, amplitude);
+    assert.ok(levelOf(pcm) < QUIET && loudest(pcm, 16000) > QUIET, 'the sound is what the test means it to be');
+    got.session.message({ type: 'talk_start', id: 1, rate: 16000 });
+    sendFrames(got.session, 1, pcm, 16000);
+    got.session.message({ type: 'talk_end', id: 1 });
+    assert.ok(await until(() => got.sent.some((m) => m.type === 'heard')));
+    assert.ok(speech.calls.transcribed.some(([piece]) => loudest(piece, 16000) > QUIET), `the engine was given the word (${seconds} s)`);
+    assert.deepEqual(got.heard, ['hello there']);
+  }
+});
+
+test('each talk leaves one line of numbers in the window and nothing of what was said', async () => {
+  const speech = speechLike({ hears: () => 'my secret words' });
+  const got = sessionFor(speech);
+  got.talk(1, sound(2, 16000, 0.5), 16000);
+  assert.ok(await until(() => got.sent.some((m) => m.type === 'heard' && m.id === 1)));
+  got.talk(2, sound(2, 16000, QUIET * 0.5), 16000); // a silent talk ends too
+  got.talk(3, sound(0.1, 16000, 0.5), 16000);       // so does a slip of the thumb
+  await turn();
+  const lines = got.logged.filter((line) => line.startsWith('talk:'));
+  assert.equal(lines.length, 3, got.logged.join(' | '));
+  for (const line of lines) assert.match(line, /^talk: \d+\.\d s, level \d\.\d{3}, loudest half second \d\.\d{3}$/);
+  assert.equal(lines[0], 'talk: 2.0 s, level 0.500, loudest half second 0.500');
+  assert.ok(!got.logged.join('\n').includes('secret'), 'nothing of what was said');
+});
+
+test('a talk of thousands of tiny frames is kept as a few arrays', () => {
+  assert.equal(MAX_FRAMES, 256);
+  const talk = { frames: [], unheard: 0, samples: 0 };
+  for (let i = 0; i < 5000; i++) {
+    addFrame(talk, Int16Array.of(i % 30000));
+    assert.ok(talk.frames.length <= MAX_FRAMES, 'after frame ' + i + ': ' + talk.frames.length + ' arrays');
+  }
+  assert.equal(talk.unheard, 5000);
+  assert.equal(talk.samples, 5000);
+  const joined = new Int16Array(talk.frames.reduce((n, piece) => n + piece.length, 0));
+  let at = 0;
+  for (const piece of talk.frames) { joined.set(piece, at); at += piece.length; }
+  assert.deepEqual(Array.from(joined), Array.from({ length: 5000 }, (_, i) => i % 30000));
+});
+
+test('thousands of tiny frames over the socket are all heard', async () => {
+  const speech = speechLike();
+  const got = sessionFor(speech);
+  const pcm = sound(0.5, 16000);
+  got.session.message({ type: 'talk_start', id: 1, rate: 16000 });
+  for (let i = 0; i < pcm.length; i++) got.session.binary(frame(1, pcm.subarray(i, i + 1)));
+  got.session.message({ type: 'talk_end', id: 1 });
+  assert.ok(await until(() => got.sent.some((m) => m.type === 'heard')));
+  assert.equal(speech.calls.transcribed.length, 1);
+  assert.ok(Buffer.from(speech.calls.transcribed[0][0].buffer).equals(Buffer.from(pcm.buffer)), 'the engine got all 8000 samples, in order');
+});
+
+test('a fourth talk while three are still being heard is refused in plain words, and the three are answered', async () => {
+  assert.equal(MAX_HEARING, 3);
+  const waiting = [];
+  const speech = speechLike({ hears: () => new Promise((resolve) => waiting.push(resolve)) });
+  const got = sessionFor(speech);
+  for (let id = 1; id <= 4; id++) got.talk(id, sound(1, 16000), 16000);
+  await turn();
+  assert.deepEqual(got.sent, [{ type: 'heard', id: 4, text: '', problem: 'The bridge is still working on what you said before. Wait a moment, then say it again.' }]);
+  assert.equal(speech.calls.transcribed.length, 3, 'the fourth talk\'s sound was dropped');
+  waiting.forEach((resolve, i) => resolve('words ' + (i + 1)));
+  assert.ok(await until(() => got.sent.length === 4));
+  assert.deepEqual(got.sent.slice(1).map((m) => [m.id, m.text]), [[1, 'words 1'], [2, 'words 2'], [3, 'words 3']]);
+  got.talk(5, sound(1, 16000), 16000); // there is room again
+  await turn();
+  assert.equal(speech.calls.transcribed.length, 4);
+});
+
+test('a send that throws while a talk is answered stops nothing', async () => {
+  const speech = speechLike();
+  let heards = 0;
+  const got = sessionFor(speech, { send: (m) => { if (m.type === 'heard' && ++heards === 1) throw new Error('the socket is gone'); got.sent.push(m); } });
+  const stray = [];
+  const note = (e) => stray.push(e);
+  process.on('unhandledRejection', note);
+  try {
+    got.talk(1, sound(1, 16000), 16000);
+    await sleep(100);
+    assert.deepEqual(stray, [], 'no unhandled rejection');
+    assert.deepEqual(got.sent, [{ type: 'heard', id: 1, text: '', problem: 'The bridge could not hear that. Say it again.' }], 'the room is told when it still can be');
+    assert.ok(got.logged.includes('voice: the socket is gone'), got.logged.join(' | '));
+    got.talk(2, sound(1, 16000), 16000);
+    assert.ok(await until(() => got.sent.some((m) => m.id === 2 && m.text === 'hello there')), 'the next talk is answered');
+  } finally { process.off('unhandledRejection', note); }
+});
+
+test('a mistake inside the bridge itself never reaches the room in the system\'s words', async () => {
+  const speech = { ...speechLike(), transcribe() { const nothing = {}; nothing.listen(); } }; // a real TypeError
+  const got = sessionFor(speech);
+  got.talk(1, sound(1, 16000), 16000);
+  await turn(); await turn();
+  assert.deepEqual(got.sent, [{ type: 'heard', id: 1, text: '', problem: 'The bridge could not hear that. Say it again.' }]);
+  assert.ok(got.logged.some((line) => line.includes('TypeError')), got.logged.join(' | '));
 });

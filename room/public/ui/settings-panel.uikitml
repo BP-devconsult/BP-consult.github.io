@@ -1,0 +1,235 @@
+<!--
+  The room's Settings window. Sizes are centimetres. It is 62 wide and 60 high whatever it shows: the main page holds
+  its worst case whole (four voice rows and no note, the space part, and the bring button). Hidden at the start; settings-system.js shows it.
+  Every element whose text the room sets needs some text here (the dots), or it gets no text to draw with.
+  A button lights up under a ray through its :hover rule.
+-->
+<style>
+  .panel {
+    flex-direction: column;
+    width: 62;
+    height: 60;
+    padding: 3;
+    gap: 2;
+    border-radius: 3;
+    border-width: 0.15;
+    border-color: #3a3b40;
+    background-color: #14161b;
+  }
+
+  .header {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .buttons {
+    flex-direction: row;
+    align-items: center;
+    gap: 2;
+  }
+
+  .title {
+    color: #fafaf7;
+    font-size: 2.6;
+    font-weight: 700;
+  }
+
+  .part-title {
+    color: #fafaf7;
+    font-size: 2;
+    font-weight: 700;
+  }
+
+  .page {
+    flex-direction: column;
+    flex-grow: 1;
+    gap: 1.5;
+    overflow: hidden;
+  }
+
+  .voice-rows {
+    flex-direction: column;
+    flex-shrink: 0;
+    gap: 0.8;
+  }
+
+  .voice-row {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    height: 5;
+    padding-left: 1.5;
+    padding-right: 1;
+    gap: 1;
+    border-radius: 1.5;
+    border-width: 0.2;
+    border-color: #4a4c53;
+    background-color: #1b1d22;
+  }
+
+  .voice-name {
+    flex-grow: 1;
+    flex-shrink: 1;
+    color: #e8e9ec;
+    font-size: 1.8;
+  }
+
+  .voice-buttons {
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 0;
+    gap: 1;
+  }
+
+  .voice-btn {
+    min-height: 3.6;
+    min-width: 9;
+  }
+
+  .note {
+    color: #a3a5ad;
+    font-size: 1.6;
+    line-height: 1.3;
+    flex-shrink: 0;
+  }
+
+  .row {
+    flex-direction: row;
+    gap: 1;
+  }
+
+  .btn {
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    min-height: 4.5;
+    padding-left: 2;
+    padding-right: 2;
+    border-radius: 1.5;
+    border-width: 0.2;
+    border-color: #4a4c53;
+    background-color: #232427;
+    cursor: pointer;
+  }
+
+  .btn:hover {
+    background-color: #3a3c44;
+  }
+
+  .space {
+    flex-grow: 1;
+    flex-basis: 0;
+    min-height: 6;
+  }
+
+  .btn-text {
+    color: #e8e9ec;
+    font-size: 1.8;
+  }
+
+  .line {
+    color: #e8e9ec;
+    font-size: 1.8;
+    line-height: 1.4;
+    flex-shrink: 0;
+  }
+</style>
+<div class="panel">
+  <div class="header">
+    <span id="st-title" class="title">Settings</span>
+    <div class="buttons">
+      <div id="st-help" class="btn">
+        <span id="st-help-text" class="btn-text">Help</span>
+      </div>
+      <div id="st-close" class="btn">
+        <span id="st-close-text" class="btn-text">Close</span>
+      </div>
+    </div>
+  </div>
+  <div id="st-main" class="page">
+    <span id="st-voice-title" class="part-title">Voice</span>
+    <span id="st-voice-note" class="note">.</span>
+    <div class="voice-rows">
+      <div id="st-voice-1" class="voice-row">
+        <span id="st-voice-name-1" class="voice-name">.</span>
+        <div class="voice-buttons">
+          <div id="st-voice-use-1" class="btn voice-btn">
+            <span id="st-voice-use-text-1" class="btn-text">.</span>
+          </div>
+          <div id="st-voice-play-1" class="btn voice-btn">
+            <span id="st-voice-play-text-1" class="btn-text">Play</span>
+          </div>
+        </div>
+      </div>
+      <div id="st-voice-2" class="voice-row">
+        <span id="st-voice-name-2" class="voice-name">.</span>
+        <div class="voice-buttons">
+          <div id="st-voice-use-2" class="btn voice-btn">
+            <span id="st-voice-use-text-2" class="btn-text">.</span>
+          </div>
+          <div id="st-voice-play-2" class="btn voice-btn">
+            <span id="st-voice-play-text-2" class="btn-text">Play</span>
+          </div>
+        </div>
+      </div>
+      <div id="st-voice-3" class="voice-row">
+        <span id="st-voice-name-3" class="voice-name">.</span>
+        <div class="voice-buttons">
+          <div id="st-voice-use-3" class="btn voice-btn">
+            <span id="st-voice-use-text-3" class="btn-text">.</span>
+          </div>
+          <div id="st-voice-play-3" class="btn voice-btn">
+            <span id="st-voice-play-text-3" class="btn-text">Play</span>
+          </div>
+        </div>
+      </div>
+      <div id="st-voice-4" class="voice-row">
+        <span id="st-voice-name-4" class="voice-name">.</span>
+        <div class="voice-buttons">
+          <div id="st-voice-use-4" class="btn voice-btn">
+            <span id="st-voice-use-text-4" class="btn-text">.</span>
+          </div>
+          <div id="st-voice-play-4" class="btn voice-btn">
+            <span id="st-voice-play-text-4" class="btn-text">Play</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <span id="st-space-title" class="part-title">Space</span>
+    <div class="row">
+        <div id="st-space-1" class="btn space">
+          <span id="st-space-text-1" class="btn-text">.</span>
+        </div>
+        <div id="st-space-2" class="btn space">
+          <span id="st-space-text-2" class="btn-text">.</span>
+        </div>
+        <div id="st-space-3" class="btn space">
+          <span id="st-space-text-3" class="btn-text">.</span>
+        </div>
+        <div id="st-space-4" class="btn space">
+          <span id="st-space-text-4" class="btn-text">.</span>
+        </div>
+        <div id="st-space-5" class="btn space">
+          <span id="st-space-text-5" class="btn-text">.</span>
+        </div>
+    </div>
+    <div id="st-bring" class="btn">
+      <span id="st-bring-text" class="btn-text">Bring the chat here</span>
+    </div>
+  </div>
+  <div id="st-help-page" class="page">
+    <span id="help-title-1" class="part-title">.</span>
+        <span id="help-1-1" class="line">.</span>
+        <span id="help-1-2" class="line">.</span>
+        <span id="help-1-3" class="line">.</span>
+        <span id="help-1-4" class="line">.</span>
+        <span id="help-1-5" class="line">.</span>
+    <span id="help-title-2" class="part-title">.</span>
+        <span id="help-2-1" class="line">.</span>
+        <span id="help-2-2" class="line">.</span>
+        <span id="help-2-3" class="line">.</span>
+        <span id="help-2-4" class="line">.</span>
+        <span id="help-2-5" class="line">.</span>
+  </div>
+</div>

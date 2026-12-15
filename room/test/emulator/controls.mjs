@@ -1,19 +1,19 @@
 // Emulator tests for the controller buttons in the built room. Build first (npm run build), then:
 //   node test/emulator/controls.mjs [mode ...]      (no mode: all of them)
 // Modes:
-//   buttons     B and Y switch to the next space, once per press; the other buttons and the sticks change nothing,
-//               and no stick moves or turns the person
-//   scroll      the right thumbstick scrolls the chat: one row for a flick, and on while it is held, more slowly
-//               when it is pushed only half way
+//   buttons     B and Y open and close Settings, once per press, and the space stays as it is; the other buttons and
+//               the sticks change nothing, and no stick moves or turns the person
+//   scroll      the right thumbstick glides the chat: one row for a flick, on while it is held, and it always comes to
+//               rest on a whole row, also at either end, when a new message comes and when the session ends
 //   novoice     a bridge without a voice (this run's bridge has it switched off): A or X held says why nothing
 //               happens, the microphone is not even asked for, and a typed message is still answered in writing
 //               (voice.mjs has the talk button at work, with a bridge that can hear and speak)
-//   stale       the session ends in the very frame in which B went down: afterwards nothing keeps switching
+//   stale       the session ends in the very frame in which B went down: afterwards Settings does not keep switching
 //   grab        the panel is dragged by the grab bar under it (trigger held on the bar), turns with the controller
 //               but stays upright, and stays where it is let go; the orb is dragged the same way; a trigger held
 //               on the message bar or on the orb's halo drags nothing
 //   hands       with tracked hands instead of controllers: pointing and pinching drags the panel and the orb
-import { openBrowser, loadRoom, enterVR, pair, controllers, voiceFile, chatText, runModes, check, pixel, sleep } from './harness.mjs';
+import { openBrowser, loadRoom, enterVR, pair, controllers, voiceFile, chatText, runModes, check, pixel, sleep, place as placeOn } from './harness.mjs';
 
 const near = (a, b, tol = 1e-4) => Array.isArray(a) && a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= tol);
 
@@ -43,18 +43,24 @@ const modes = {
     const { browser, page, errors, set, press, stick, chat } = await enterRoom();
     const space = () => page.evaluate(() => window.room.space);
     check('the room starts in the dusk space', (await space()) === 'dusk', await space());
+    const settings = () => page.evaluate(() => window.room.settings.shown);
+    check('Settings is closed at the start', (await settings()) === false);
     await press('right', 'b-button');
-    check('B switches to the next space, dawn', (await space()) === 'dawn', await space());
+    check('B opens Settings', (await settings()) === true);
+    await press('right', 'b-button');
+    check('B again closes it', (await settings()) === false);
     await press('left', 'y-button');
-    check('Y on the left controller switches on, to ocean', (await space()) === 'ocean', await space());
+    check('Y on the left controller opens it', (await settings()) === true);
+    await press('left', 'y-button');
+    check('and Y again closes it', (await settings()) === false);
     await set('right', 'b-button', 1);
     await sleep(1200);
-    check('a B that is held down switches once only', (await space()) === 'white', await space());
+    const held = await settings();
     await set('right', 'b-button', 0);
     await sleep(250);
+    check('a B that is held down toggles once only: Settings is open and stays so', held === true && (await settings()) === true, held + ' / ' + (await settings()));
     await press('right', 'b-button');
-    await press('right', 'b-button');
-    check('after the last space the first one comes again', (await space()) === 'dusk', await space());
+    check('the space stayed dusk throughout', (await space()) === 'dusk', await space());
 
     // What must change nothing: the grips, a click of a stick, the left trigger, and the sticks pushed around.
     const where = () => page.evaluate(() => {
@@ -74,7 +80,7 @@ const modes = {
     await stick('right', 1, 0); await sleep(400);
     await stick('right', -1, 0); await sleep(400);
     await stick('right', 0, 0); await sleep(300);
-    check('grips, stick clicks and the left trigger change nothing', (await space()) === 'dusk' && (await chat()) === talk, (await space()) + ' / ' + (await chat()));
+    check('grips, stick clicks and the left trigger change nothing, and Settings stays closed', (await space()) === 'dusk' && (await chat()) === talk && (await settings()) === false, (await space()) + ' / ' + (await chat()));
     check('no stick moves or turns the person: the room has no walking', near(await where(), start, 1e-6), JSON.stringify(await where()));
     check('and none of it opens the microphone', (await page.evaluate(() => window.room._test.mic.on)) === false);
     check('no page errors', errors.length === 0, errors.slice(0, 5).join(' | '));
@@ -85,38 +91,103 @@ const modes = {
     const { browser, page, errors, stick } = await enterRoom();
     // On entering, the room has said how it is used: those lines stand above the messages.
     const above = await page.evaluate(() => window.room.chat.entries.length);
+    // The chat's offset in every frame of the session (a callback of onXRFrame runs after the systems of its frame).
+    await page.evaluate(() => {
+      const world = window.room._test.world;
+      window.__offsets = [];
+      world.onXRFrame(() => window.__offsets.push(window.room.chat.offset));
+    });
     await page.evaluate(() => { for (let i = 1; i <= 40; i++) window.room.say('Claude', 'message ' + i); });
-    const rows = () => page.evaluate(() => window.room._test.panel.rows().map((r) => r.text));
+    const panel = (fn) => page.evaluate((fn) => { const p = window.room._test.panel; return new Function('p', 'return ' + fn)(p); }, fn);
+    const rows = () => panel('p.rows().map((r) => r.text)');
     const ends = async () => { const r = await rows(); return r[0] + ' .. ' + r[r.length - 1]; };
-    const back = () => page.evaluate(() => window.room.chat.offset); // rows back from the newest
+    const back = () => page.evaluate(() => window.room.chat.offset); // rows back from the newest, with parts of a row
+    const shift = () => panel('p.shift()');
+    const mark = () => page.evaluate(() => { window.__offsets = []; });
+    /** What the frames since `mark` did: the offsets seen, and the biggest move of one frame. */
+    const seen = async () => {
+      const list = await page.evaluate(() => window.__offsets);
+      let step = 0;
+      for (let i = 1; i < list.length; i++) step = Math.max(step, Math.abs(list[i] - list[i - 1]));
+      return { list, step, between: list.some((v) => !Number.isInteger(v)) };
+    };
+    const small = 1 / 3 + 1e-6;
     check('forty messages: the panel shows the newest eight', (await ends()) === 'message 33 .. message 40', await ends());
+    check('and the chat is not moved, the row above shows the one before', (await shift()) === 0 && (await panel('p.topRow().text')) === 'message 32', await shift());
+
     // A flick: pushed and let go well before the push counts as held (HOLD, 0.4 s).
-    await stick('right', 0, -1); await sleep(120); await stick('right', 0, 0); await sleep(300);
-    check('a flick of the right stick up brings one older message into view', (await ends()) === 'message 32 .. message 39', await ends());
-    await stick('right', 0, 1); await sleep(120); await stick('right', 0, 0); await sleep(300);
-    check('a flick down goes one forward again', (await ends()) === 'message 33 .. message 40', await ends());
-    // Held: one row at once, then on and on (20 rows a second with the stick pushed all the way).
-    await stick('right', 0, -1); await sleep(1000); await stick('right', 0, 0); await sleep(300);
+    await mark();
+    await stick('right', 0, -1); await sleep(120); await stick('right', 0, 0); await sleep(600);
+    let now = await seen();
+    check('a flick up ends on exactly one row back', (await back()) === 1, await back());
+    check('on the way the chat stood between two rows', now.between, now.list.join(' '));
+    check('no frame moved it by more than a third of a row', now.step <= small, String(now.step));
+    check('afterwards the rows are the ones one older and nothing is shifted', (await ends()) === 'message 32 .. message 39' && (await shift()) === 0, (await ends()) + ' ' + (await shift()));
+    await stick('right', 0, 1); await sleep(120); await stick('right', 0, 0); await sleep(600);
+    check('a flick down goes one forward again', (await back()) === 0 && (await ends()) === 'message 33 .. message 40', (await back()) + ' ' + (await ends()));
+
+    // Held: one row at once, then on and on; let go, it comes to rest on a whole row.
+    await mark();
+    await stick('right', 0, -1); await sleep(1000); await stick('right', 0, 0); await sleep(600);
     const full = await back();
-    check('held up for a second, the stick scrolls on: many rows, not one', full >= 6 && full <= 25, full + ' rows');
-    await stick('right', 0, -0.6); await sleep(1000); await stick('right', 0, 0); await sleep(300);
-    const half = (await back()) - full;
-    check('pushed only half way for a second, it scrolls on more slowly', half >= 1 && half < full, half + ' rows, against ' + full);
+    now = await seen();
+    check('held up for a second, the chat scrolls on and rests on a whole row', Number.isInteger(full) && full >= 3 && full <= 25, full + ' rows');
+    check('and nothing is shifted, no frame moved over a third of a row', (await shift()) === 0 && now.step <= small, (await shift()) + ' ' + now.step);
+
     const was = await back();
     await stick('left', 0, -1); await sleep(1000);
     await stick('left', 0, 0); await sleep(300);
     check('the left stick does not scroll', (await back()) === was, (await back()) + ' rows, was ' + was);
-    // Held on, up to the very first line of the conversation (about 50 rows: under 3 s).
-    await stick('right', 0, -1); await sleep(4000); await stick('right', 0, 0); await sleep(300);
-    const top = await ends();
+
+    // Held on, up to the very first line of the conversation.
+    await stick('right', 0, -1);
+    let last = -1;
+    for (let i = 0; i < 30; i++) { await sleep(500); const at = await back(); if (at === last) break; last = at; }
+    await stick('right', 0, 0); await sleep(600);
+    const top = (await rows())[0];
     check('held on, the stick reaches the first line: what the room said on entering', top.startsWith('To type: '), top);
-    check('and stops there', (await back()) === above + 40 - 8, (await back()) + ' rows back of ' + (above + 40));
-    await stick('right', 0, -1); await sleep(300);
-    check('at the first line another push changes nothing', (await ends()) === top, await ends());
-    await stick('right', 0, 0); await sleep(300);
-    await page.evaluate(() => window.room.say('Claude', 'message 41'));
-    await sleep(300);
-    check('a new message brings the panel back to the newest', (await ends()) === 'message 34 .. message 41', await ends());
+    check('the chat stops there, on a whole row', (await back()) === above + 40 - 8, (await back()) + ' rows back of ' + (above + 40));
+    await stick('right', 0, -1); await sleep(120); await stick('right', 0, 0); await sleep(600);
+    check('at the first line another push changes nothing', (await rows())[0] === top && (await back()) === above + 40 - 8 && (await shift()) === 0, (await rows())[0]);
+
+    // A new message while the chat glides: the stick is let go in the first frame between two rows.
+    await page.evaluate(() => {
+      const world = window.room._test.world;
+      window.__done = false;
+      const stop = world.onXRFrame(() => {
+        if (window.__done || Number.isInteger(window.room.chat.offset)) return;
+        window.__done = true;
+        window.__dev.controllers.right.updateAxes('thumbstick', 0, 0);
+        window.room.say('Claude', 'message 41');
+        stop();
+      });
+    });
+    await stick('right', 0, 1);
+    await page.waitForFunction(() => window.__done, { timeout: 5000 }).catch(() => {});
+    await sleep(500);
+    check('a message that comes while the chat glides brings it to the newest, on a whole row',
+      (await page.evaluate(() => window.__done)) && (await back()) === 0 && (await shift()) === 0 && (await ends()) === 'message 34 .. message 41',
+      (await back()) + ' ' + (await shift()) + ' ' + (await ends()));
+
+    // The session ends while the chat glides: it still comes to rest on a whole row.
+    await page.evaluate(() => {
+      const world = window.room._test.world;
+      window.__began = performance.now();
+      window.__over = false;
+      world.onXRFrame(() => {
+        if (window.__over || performance.now() - window.__began < 600 || Number.isInteger(window.room.chat.offset)) return;
+        window.__over = true;
+        world.session.end();
+      });
+    });
+    await stick('right', 0, -1);
+    await page.waitForFunction(() => window.__over, { timeout: 8000 }).catch(() => {});
+    check('the session ended while the chat was between two rows', await page.evaluate(() => window.__over && window.room.mode === null));
+    await sleep(1000);
+    const rest = await back();
+    check('on the flat page the chat rests on a whole row and nothing is shifted', Number.isInteger(rest) && (await shift()) === 0, rest + ' ' + (await shift()));
+    await sleep(500);
+    check('and it stays there', (await back()) === rest, (await back()) + ' was ' + rest);
     check('no page errors', errors.length === 0, errors.slice(0, 5).join(' | '));
     return browser;
   },
@@ -124,7 +195,7 @@ const modes = {
   async novoice() {
     // Chrome would give its stand-in microphone here without a question: the room must not even ask for it.
     const { browser, page, errors, press, chat } = await enterRoom({ paired: true, media: voiceFile(), inject: countAsks });
-    const WHY = 'Room: Voice is not set up: Voice is switched off in the bridge\'s config.json.';
+    const WHY = 'Room: Voice is not ready: Voice is switched off in the bridge\'s config.json.';
     const look = () => page.evaluate(() => ({
       voice: window.room._test.link.voice, talk: window.room.talk.state, mic: window.room._test.mic.on, asks: window.__asks,
       panel: window.room._test.panel.statusText(), orb: window.room._test.orb.showing, speaking: window.room._test.player.speaking,
@@ -133,7 +204,7 @@ const modes = {
     const told = async () => (await chat()).split(WHY).length - 1;
     await page.waitForFunction(() => window.room._test.link.voice.problem !== '', { timeout: 5000 }).catch(() => {});
     const before = await look();
-    check('the bridge says that it can neither hear nor speak, and why', before.voice.hear === false && before.voice.speak === false && before.voice.problem === WHY.slice('Room: Voice is not set up: '.length), JSON.stringify(before.voice));
+    check('the bridge says that it can neither hear nor speak, and why', before.voice.hear === false && before.voice.speak === false && before.voice.problem === WHY.slice('Room: Voice is not ready: '.length), JSON.stringify(before.voice));
     check('nothing is said about it before the button is pressed', (await told()) === 0, await chat());
 
     await press('right', 'a-button', 600);
@@ -172,8 +243,8 @@ const modes = {
     const frozen = await page.evaluate(() => { const pad = window.room._test.world.input.gamepads.right; return !!pad && pad.getButtonDown('b-button'); });
     check('the SDK still shows that controller with B just pressed', frozen === true);
     const seen = new Set();
-    for (let i = 0; i < 12; i++) { seen.add(await page.evaluate(() => window.room.space)); await sleep(80); }
-    check('on the flat page the space does not keep switching', seen.size === 1, [...seen].join(','));
+    for (let i = 0; i < 12; i++) { seen.add(await page.evaluate(() => window.room.settings.shown)); await sleep(80); }
+    check('on the flat page Settings does not keep switching', seen.size === 1, [...seen].join(','));
     check('no page errors', errors.length === 0, errors.slice(0, 5).join(' | '));
     return browser;
   },
@@ -189,21 +260,13 @@ const modes = {
           bar: t.handle.bar.position.toArray(), barTurn: t.handle.bar.quaternion.toArray(),
           panel: t.panel.panel.position.toArray(), panelTurn: t.panel.panel.quaternion.toArray(),
           orb: orb.position.toArray(), state: t.handle.state(), message: t.panel.barWorld(),
+          angles: [t.handle.bar.rotation.x, t.handle.bar.rotation.y, t.handle.bar.rotation.z],
         };
       });
       for (const key of ['bar', 'barTurn', 'panel', 'panelTurn', 'orb', 'message']) now[key] = r3(now[key]);
       return now;
     };
-    // Where a controller is and where it points: turn (left is positive), tilt up and roll, in degrees.
-    const place = (hand, at, { turn = 0, up = 0, roll = 0 } = {}) => page.evaluate((hand, at, turn, up, roll) => {
-      const c = window.__dev.controllers[hand];
-      const half = (deg) => (deg * Math.PI) / 360;
-      // yaw, then pitch, then roll, each about the controller's own axis
-      const [cy, sy, cx, sx, cz, sz] = [Math.cos(half(turn)), Math.sin(half(turn)), Math.cos(half(up)), Math.sin(half(up)), Math.cos(half(roll)), Math.sin(half(roll))];
-      const q = { x: cy * sx * cz + sy * cx * sz, y: sy * cx * cz - cy * sx * sz, z: cy * cx * sz - sy * sx * cz, w: cy * cx * cz + sy * sx * sz };
-      c.position.set(at[0], at[1], at[2]);
-      c.quaternion.set(q.x, q.y, q.z, q.w);
-    }, hand, at, turn, up, roll);
+    const place = (hand, at, options) => placeOn(page, hand, at, options);
     const glide = async (hand, from, to, steps = 6) => {
       for (let i = 1; i <= steps; i++) { await place(hand, from.map((v, k) => v + ((to[k] - v) * i) / steps)); await sleep(140); }
       await sleep(250);
@@ -269,7 +332,16 @@ const modes = {
     await place('right', [0.3, 1.11, -0.5], { turn: 30, up: 12, roll: 25 });
     await sleep(500);
     now = await read();
-    check('tilting and rolling the controller lifts the panel but does not tip it', now.bar[1] > 1.25 && Math.abs(now.barTurn[0]) < 0.003 && Math.abs(now.barTurn[2]) < 0.003, JSON.stringify(now));
+    const degrees = (rad) => (rad * 180) / Math.PI;
+    check('the bar tilts with the controller, stays turned, and never rolls', Math.abs(degrees(now.angles[0]) - 12) <= 1 && Math.abs(degrees(now.angles[1]) - 30) <= 1 && Math.abs(degrees(now.angles[2])) <= 0.2, JSON.stringify(now.angles));
+    await place('right', [0.3, 1.11, -0.5], { turn: 30, up: 80 });
+    await sleep(500);
+    now = await read();
+    check('tilted far up, the bar stops at the limit', Math.abs(now.angles[0] - 1.05) <= 0.01, String(now.angles[0]));
+    await place('right', [0.3, 1.11, -0.5], { turn: 30, up: 0 });
+    await sleep(500);
+    now = await read();
+    check('back level, the bar stands upright again', Math.abs(degrees(now.angles[0])) <= 1, String(degrees(now.angles[0])));
     await set('right', 'trigger', 0);
     await sleep(400);
     await place('right', AWAY);

@@ -45,12 +45,10 @@ function setup({ state = 'running', swing = 13 } = {}) {
       return analyser;
     },
   };
-  const done = [];
   const player = createVoicePlayer({
     context: () => { made.asked.context++; return ctx; },
     output: () => { made.asked.output++; return speakers; },
   });
-  player.onDone = () => done.push(ctx.currentTime);
   /** Moves the audio clock to `time` and lets every piece that is over by then say so, as a browser does. */
   function clockTo(time) {
     ctx.currentTime = time;
@@ -62,7 +60,7 @@ function setup({ state = 'running', swing = 13 } = {}) {
       }
     }
   }
-  return { player, ctx, made, speakers, done, clockTo };
+  return { player, ctx, made, speakers, clockTo };
 }
 const near = (a, b) => Math.abs(a - b) < 1e-9;
 
@@ -123,7 +121,7 @@ test('a late piece starts from now', () => {
   assert.ok(near(late.startedAt, 12.06), 'not in the past: ' + late.startedAt);
   assert.ok(near(next.startedAt, 13.06), 'and the one after it does not pile up on it: ' + next.startedAt);
   assert.equal(t.player.speaking, true, 'a pause in the middle of a voice is not its end');
-  assert.deepEqual(t.done, []);
+  assert.equal(t.player.speaking, true);
 });
 
 test('sound for another id is dropped', () => {
@@ -142,7 +140,7 @@ test('an empty piece makes no sound and does no harm', () => {
   assert.deepEqual(t.made.sources, []);
 });
 
-test('speaking lasts until the last piece has ended, then onDone is called once', () => {
+test('speaking lasts until the last piece has ended', () => {
   const t = setup();
   t.player.start(1, 22050);
   assert.equal(t.player.speaking, true);
@@ -152,12 +150,10 @@ test('speaking lasts until the last piece has ended, then onDone is called once'
   assert.equal(t.player.speaking, true, 'the bridge is done, the sound is not');
   t.clockTo(11.5);
   assert.equal(t.player.speaking, true);
-  assert.deepEqual(t.done, []);
   t.clockTo(12.1);
   assert.equal(t.player.speaking, false);
-  assert.deepEqual(t.done, [12.1]);
   t.clockTo(20);
-  assert.equal(t.done.length, 1);
+  assert.equal(t.player.speaking, false);
 });
 
 test('all sound played is not the end while the bridge has not said so', () => {
@@ -166,10 +162,8 @@ test('all sound played is not the end while the bridge has not said so', () => {
   t.player.audio(1, piece(1));
   t.clockTo(11.5);
   assert.equal(t.player.speaking, true);
-  assert.deepEqual(t.done, []);
   t.player.end(1);
   assert.equal(t.player.speaking, false);
-  assert.equal(t.done.length, 1);
 });
 
 test('end before any sound is done at once', () => {
@@ -177,7 +171,6 @@ test('end before any sound is done at once', () => {
   t.player.start(1, 22050);
   t.player.end(1);
   assert.equal(t.player.speaking, false);
-  assert.equal(t.done.length, 1);
 });
 
 test('an end for a voice that never began is taken calmly', () => {
@@ -187,10 +180,9 @@ test('an end for a voice that never began is taken calmly', () => {
   t.player.start(1, 22050);
   t.player.end(7);
   assert.equal(t.player.speaking, true);
-  assert.deepEqual(t.done, []);
 });
 
-test('stop silences everything at once and calls onDone once', () => {
+test('stop silences everything at once', () => {
   const t = setup();
   t.player.start(1, 22050);
   t.player.audio(1, piece(1));
@@ -199,12 +191,11 @@ test('stop silences everything at once and calls onDone once', () => {
   t.player.stop();
   assert.equal(t.player.speaking, false);
   assert.ok(t.made.sources.every((s) => s.stopped));
-  assert.equal(t.done.length, 1);
   assert.equal(t.player.level(), 0);
   t.clockTo(10.6); // the browser tells that the stopped pieces are over
   t.player.stop();
   t.player.end(1);
-  assert.equal(t.done.length, 1);
+  assert.equal(t.player.speaking, false);
 });
 
 test('after a stop the rest of that voice is dropped', () => {
@@ -232,7 +223,7 @@ test('a piece that is over is not stopped again', () => {
 test('stop while nothing plays does nothing', () => {
   const t = setup();
   t.player.stop();
-  assert.deepEqual(t.done, []);
+  assert.equal(t.player.speaking, false);
   assert.deepEqual(t.made.asked, { context: 0, output: 0 });
 });
 
@@ -250,11 +241,10 @@ test('a voice that follows another plays after it, and the one before is not cut
   assert.equal(second.buffer.sampleRate, 16000);
   t.clockTo(12.5);
   assert.equal(t.player.speaking, true);
-  assert.deepEqual(t.done, [], 'no pause is told between the two');
+  assert.equal(t.player.speaking, true, 'no pause between the two');
   t.player.end(2);
   t.clockTo(13.1);
   assert.equal(t.player.speaking, false);
-  assert.equal(t.done.length, 1);
 });
 
 test('once a new voice began, sound for the one before is dropped', () => {
@@ -275,14 +265,14 @@ test('a voice can begin again after the one before is done', () => {
   t.player.audio(1, piece(1));
   t.player.end(1);
   t.clockTo(11.1);
-  assert.equal(t.done.length, 1);
+  assert.equal(t.player.speaking, false);
   t.clockTo(30);
   t.player.start(2, 22050);
   t.player.audio(2, piece(1));
   assert.ok(near(t.made.sources[1].startedAt, 30.06), 'from now, not from where the first one ended');
   t.player.end(2);
   t.clockTo(31.1);
-  assert.equal(t.done.length, 2);
+  assert.equal(t.player.speaking, false);
 });
 
 test('after a stop the next voice starts from now', () => {
@@ -331,11 +321,25 @@ test('reading the level makes nothing new: the same 512 bytes are filled every t
   assert.ok(t.made.levelBuffers[0] === t.made.levelBuffers[1] && t.made.levelBuffers[1] === t.made.levelBuffers[2]);
 });
 
-test('without a listener for the end nothing breaks', () => {
+test('finish lets what has arrived play to its end and drops what comes after', () => {
   const t = setup();
-  t.player.onDone = null;
   t.player.start(1, 22050);
-  assert.doesNotThrow(() => t.player.end(1));
-  t.player.start(2, 22050);
-  assert.doesNotThrow(() => t.player.stop());
+  t.player.audio(1, piece(1)); // to 11.06
+  t.player.audio(1, piece(1)); // to 12.06
+  t.player.finish();
+  assert.equal(t.player.speaking, true, 'the sound that is here is still to be heard');
+  assert.ok(t.made.sources.every((s) => !s.stopped), 'no piece was stopped');
+  t.player.audio(1, piece(1)); // was on its way when the bridge stopped
+  assert.equal(t.made.sources.length, 2, 'a third piece makes no sound');
+  t.clockTo(11.5);
+  assert.equal(t.player.speaking, true);
+  t.clockTo(12.1);
+  assert.equal(t.player.speaking, false);
+});
+
+test('finish while nothing plays does nothing', () => {
+  const t = setup();
+  assert.doesNotThrow(() => t.player.finish());
+  assert.equal(t.player.speaking, false);
+  assert.deepEqual(t.made.asked, { context: 0, output: 0 });
 });

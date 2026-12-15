@@ -17,10 +17,10 @@ const SAMPLES = 512;
  *   start(id, rate): void,           // a voice begins: its pieces have `rate` samples a second
  *   audio(id, pcm: Int16Array): void,
  *   end(id): void,                   // the bridge has sent all of this voice
- *   stop(): void,                    // silence, now
+ *   finish(): void,                  // no more of the voice that is coming will come: what has arrived plays to its end
+   stop(): void,                    // silence, now
  *   level(): number,                 // 0 to 1: how loud the voice is right now
- *   onDone: null | (() => void),     // called once each time speaking is over
- * }}
+ * * }}
  */
 export function createVoicePlayer({ context, output }) {
   const bytes = new Uint8Array(SAMPLES);
@@ -44,12 +44,9 @@ export function createVoicePlayer({ context, output }) {
   function settle() {
     if (!speaking || voice || playing.size > 0) return;
     speaking = false;
-    if (player.onDone) player.onDone();
   }
 
   const player = {
-    onDone: null,
-
     get speaking() { return speaking; },
 
     start(id, rate) {
@@ -79,6 +76,11 @@ export function createVoicePlayer({ context, output }) {
     end(id) {
       if (!voice || voice.id !== id) return;
       voice = null;
+      settle();
+    },
+
+    finish() {
+      voice = null; // the rest of this voice is dropped; the pieces that are here play out
       settle();
     },
 

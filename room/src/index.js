@@ -7,17 +7,22 @@ import { mountKeyboardFrame } from './keyboard/frame.js';
 import { createKeyboard } from './keyboard/recipe.js';
 import { createReporter } from './keyboard/report.js';
 import { createWaits } from './keyboard/waits.js';
+import { HandsSystem } from './hands-system.js';
+import { createFrameMeter } from './frame-meter.js';
 import { createLink } from './link.js';
 import { awake, createMic } from './mic.js';
+import { HOW_TO } from './controls-list.js';
 import { createMicFirst } from './mic-first.js';
 import { OrbSystem } from './orb-system.js';
 import { createPageUi } from './page-ui.js';
 import { PanelSystem } from './panel-system.js';
 import { applyRenderQuality, drawingReport, renderQuality } from './render-quality.js';
+import { SettingsSystem } from './settings-system.js';
 import { SpaceSystem } from './space-system.js';
-import { SPACES, nextSpace, spaceNames } from './spaces.js';
+import { SPACES, spaceNames } from './spaces.js';
 import { VoiceSystem } from './voice-system.js';
 import { createVoicePlayer } from './voice/player.js';
+import { createVoiceChoice, playNote, RESTART_BRIDGE } from './voice/voice-choice.js';
 import { createRoomVoice } from './voice/room-voice.js';
 import { createTalk, TALK_STATUS } from './voice/talk.js';
 import { sessionSupport, wireSession, withoutSessionFeature } from './xr-launch.js';
@@ -33,22 +38,26 @@ applyRenderQuality(world.renderer.xr, renderQuality(query));
 world.registerSystem(SpaceSystem);
 world.registerSystem(OrbSystem);
 world.registerSystem(PanelSystem);
+world.registerSystem(SettingsSystem);
 world.registerSystem(ControlsSystem);
 world.registerSystem(HandleSystem);
 world.registerSystem(VoiceSystem);
+world.registerSystem(HandsSystem);
 const spaces = world.getSystem(SpaceSystem);
 const orb = world.getSystem(OrbSystem);
 const panel = world.getSystem(PanelSystem);
+const settings = world.getSystem(SettingsSystem);
 const controls = world.getSystem(ControlsSystem);
 const handle = world.getSystem(HandleSystem);
 const voiceOut = world.getSystem(VoiceSystem);
+const hands = world.getSystem(HandsSystem);
 
 const page = createPageUi({
   spaces: spaceNames.map((name) => ({ name, label: SPACES[name].label })),
   onEnter: (kind) => micFirst.press(kind),
   onSpace: (name) => setSpace(name),
   onFloor: () => setFloor(!spaces.floor),
-  onTalk: (held) => roomVoice.hold(held),
+  onTalk: (held) => roomVoice.hold(held, 'page'),
   onPair: (code) => link.connect(code),
   onChat: (text) => deliver(text),
   inSession: () => world.session != null,
@@ -58,6 +67,7 @@ const page = createPageUi({
 function setSpace(name) {
   const known = spaces.setEnvironment(name);
   page.showSpace(spaces.space);
+  settings.showSpace(spaces.space);
   return known;
 }
 function setFloor(on) {
@@ -72,16 +82,26 @@ let talkStatus = '';
 function showStatus() { panel.status(talkStatus || linkStatus); }
 function setLinkStatus(text) { linkStatus = text; showStatus(); }
 const sessionName = (kind) => (kind === 'ar' ? 'Passthrough' : 'VR');
-// What the person needs to know in the headset, where the page's toolbar cannot be seen. Said once, at the first start.
-const HOW_TO = [
-  'To type: point at the message box below and pull the trigger, or pinch.',
-  'To move this panel: point at the grey bar under it and hold the trigger or a pinch. Same for the orb.',
-  'A or X: hold and talk. B or Y: next space. Right stick: scroll.',
-];
+// What the person needs to know in the headset, where the page's toolbar cannot be seen: the four lines of HOW_TO.
+// Said once, at the first start.
 let toldHow = false;
+// The frame meter (rule X-3), only behind ?fps=1: its numbers go into the panel's title once a second and into the
+// keyboard log every ten seconds and when the session ends. Numbers only.
+const meter = query.get('fps') === '1' ? createFrameMeter() : null;
+const METER_TITLE_S = 1;
+const METER_LOG_S = 10;
+let meterTitleAt = null; // the frame clock's time of the last title and log write; null until the session's first frame
+let meterLogAt = null;
+let meterOn = false;
+// `ended`: the session is over, so the meter starts from nothing; else it counts on, and only the slowest frame and the longest run start anew.
+function meterLine(ended) {
+  if (meter.fps > 0) report(meter.line()); // a stretch with no whole second leaves no line
+  if (ended) meter.reset(); else meter.logged();
+}
 const session = wireSession(world, {
   onStart(mode, xrSession) {
     page.setStatus(sessionName(mode));
+    if (meter) { meter.reset(); meterOn = true; meterTitleAt = meterLogAt = null; }
     // How sharp the session really draws: the browser may give less than the render scale that was asked for.
     report(drawingReport(query, world.renderer.xr.getBaseLayer()));
     if (!toldHow) { toldHow = true; for (const line of HOW_TO) panel.say('Room', line); }
@@ -94,10 +114,13 @@ const session = wireSession(world, {
       if (xrSession.visibilityState !== 'visible') roomVoice.hold(false);
     });
     // A session that opened right after the page's microphone question: the keyboard watches typing in it.
+    handle.sessionStarted();
     keyboard.sessionStarted(xrSession, mode, { afterQuestion: micFirst.answerBefore() !== null });
   },
   onEnd() {
+    if (meter && meterOn) { meterOn = false; meterLine(true); }
     keyboard.sessionEnded();
+    settings.close();
     talk.sessionEnded(); // closes the microphone, which tells the page so
     page.setStatus('Left the room');
   },
@@ -121,6 +144,7 @@ const micFirst = createMicFirst({
   busy: () => world.session != null || world.sessionRequestPending === true,
   enter: (kind) => session.enter(kind),
   say: (text) => page.setStatus(text),
+  needed: () => !link.isDemo, // asked at a press, never while micFirst is made: link does not exist yet
 });
 
 // ---------- the Quest keyboard (keyboard/recipe.js tells how and why) ----------
@@ -156,7 +180,14 @@ const keyboard = createKeyboard({
 // Key presses that reach this page after the frame's box took over mean the browser still sends the keyboard here.
 addEventListener('keydown', () => keyboard.pageKey(), true);
 // The waits and the look at the page's box run on the timer above and on every frame of a session.
-world.onXRFrame(() => { waits.run(); keyboard.poll(); });
+world.onXRFrame((frame, delta, time) => {
+  waits.run(); keyboard.poll();
+  if (!meter || !meterOn) return;
+  meter.frame(time); // the SDK's own clock, in seconds and not capped
+  if (meterTitleAt === null) meterTitleAt = meterLogAt = time;
+  if (time - meterTitleAt >= METER_TITLE_S && meter.fps > 0) { meterTitleAt = time; panel.title(meter.text()); }
+  if (time - meterLogAt >= METER_LOG_S) { meterLogAt = time; meterLine(false); }
+});
 
 // ---------- the bridge ----------
 const link = createLink({
@@ -166,10 +197,14 @@ const link = createLink({
   ui: {
     status: (text) => page.setStatus(text),
     log: (who, text) => page.log(who, text),
-    askForCode(message) { page.askForCode(message); setLinkStatus('Not paired'); },
+    askForCode(message) { page.askForCode(message); setLinkStatus('Not paired'); voiceChoice.offline(); },
     connected() { page.connected(); setLinkStatus('Connected'); },
-    offline(seconds) { page.offline(seconds); setLinkStatus('Bridge offline'); },
-    voice: (state) => roomVoice.bridge(state),
+    offline(seconds) { page.offline(seconds); setLinkStatus('Bridge offline'); voiceChoice.offline(); },
+    voice(state) { roomVoice.bridge(state); showVoices(); },
+    ready(features) {
+      // A bridge older than the room is told to the person once, in the chat and on the page.
+      if (voiceChoice.ready(features)) { panel.say('Room', RESTART_BRIDGE); page.log('Room', RESTART_BRIDGE); }
+    },
   },
   room: {
     say(agent, text) { panel.say(agent, text); roomVoice.said(); },
@@ -178,10 +213,18 @@ const link = createLink({
     heard: (id, text, problem) => roomVoice.heard(id, text, problem),
     voiceStart: (id, rate) => roomVoice.voiceStart(id, rate),
     voiceAudio: (id, pcm) => roomVoice.voiceAudio(id, pcm),
-    voiceEnd: (id, problem) => roomVoice.voiceEnd(id, problem),
+    voiceEnd(id, problem) {
+      roomVoice.voiceEnd(id, problem);
+      // The chat is out of sight while Settings is open: the voice's problem shows there too.
+      if (problem && settings.shown) settings.showVoices(voiceChoice.voices, voiceChoice.chosen, problem);
+    },
+    voices: (list, voiceId) => voiceChoice.list(list, voiceId),
   },
   later: (ms, fn) => setTimeout(fn, ms),
 });
+const voiceChoice = createVoiceChoice({ storage: window.localStorage, link, onChange: showVoices });
+function showVoices() { settings.showVoices(voiceChoice.voices, voiceChoice.chosen, voiceChoice.note(link.voice.problem)); }
+showVoices();
 
 // ---------- talking: the microphone, push-to-talk, the orb's voice, and the controller buttons ----------
 const mic = createMic({
@@ -214,12 +257,32 @@ const talk = createTalk({
   },
 });
 const roomVoice = createRoomVoice({ talk, player, link, mic, notice: (title, body) => panel.notice(title, body), now: () => performance.now() });
+settings.bind({
+  space: (name) => setSpace(name),
+  bring: () => { handle.bringHere(); settings.close(); },
+  useVoice: (id) => voiceChoice.choose(id),
+  playVoice(id) {
+    const note = playNote(link.voice);
+    if (note) settings.showVoices(voiceChoice.voices, voiceChoice.chosen, note); // nothing is sent: the voice cannot speak
+    else voiceChoice.sample(id);
+  },
+});
+handle.bind({ storage: window.localStorage, notice: (title, body) => panel.notice(title, body) });
+setSpace(spaces.space); // marks the space in use in the page and in Settings
+panel.bind({ settings: () => settings.toggle(), faceMe: () => handle.faceMe() });
 orb.stateSource = roomVoice.orbState;
 orb.source = roomVoice.orbLevel;
+hands.bind({ talk: (held) => roomVoice.hold(held, 'hand') });
+hands.bind({
+  state: () => roomVoice.bubbleState(),
+  level: () => (talk.state === 'listening' ? mic.level() : 0),
+  tap: () => settings.toggle(),
+});
 controls.bind({
-  talk: (held) => roomVoice.hold(held),
-  nextSpace: () => setSpace(nextSpace(spaces.space)),
-  scroll: (step) => panel.scroll(step),
+  talk: (held) => roomVoice.hold(held, 'controller'),
+  settings: () => settings.toggle(),
+  scroll: (rows) => panel.glide(rows),
+  offset: () => panel.chat.offset,
 });
 
 /**
@@ -242,6 +305,14 @@ window.room = {
   get mode() { return session.mode; },
   setEnvironment: setSpace,
   setFloor,
+  /** The Settings window: shown, page ('main' or 'help'), open(), close(), toggle(). */
+  settings: {
+    get shown() { return settings.shown; },
+    get page() { return settings.page; },
+    open: () => settings.open(),
+    close: () => settings.close(),
+    toggle: () => settings.toggle(),
+  },
   chat: panel.chat,
   say: (author, text) => panel.say(author, text),
   notice: (title, body) => panel.notice(title, body),
@@ -254,6 +325,7 @@ window.room = {
     world,
     orb,
     panel,
+    settings,
     handle,
     keyboard,
     frame,
@@ -263,6 +335,8 @@ window.room = {
     mic,
     player,
     voice: voiceOut,
+    hands,
+    meter,
     dome() {
       const root = world.activeLevel.value;
       const read = (key) => Array.from(root.getVectorView(DomeGradient, key));

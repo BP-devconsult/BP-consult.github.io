@@ -14,9 +14,13 @@
 //   sharp    the session draws with no foveation at render scale 1.5; ?sharp=0 gives three.js's defaults back,
 //            ?scale= tunes the scale; each session start leaves a line in the keyboard log with what was asked and
 //            the layer the browser gave
+//   blocked  the browser answers no outside address: a number and a name are refused at once, and the harness notes both
+//   fps      with ?fps=1 the panel's title shows the frame rate and the slowest frame, and the keyboard log gets a
+//            line about the frames when the session ends; without the switch the title stays and no line comes
 //   link     pairing with the bridge's code, a chat there and back, the stored token after a reload, and a bridge
 //            that goes away and comes back (this run must have started the bridge: its output shows the code)
 import { startBridge, stopBridge, pairingCode, openBrowser, loadRoom, keyboardFrame, chatText, runModes, check, pixel, brightest, sleep, kbLogLength, kbLogSince } from './harness.mjs';
+import { HOW_TO as HOW_TO_LINES } from '../../src/controls-list.js';
 import { domeFor } from '../../src/spaces.js';
 
 const near = (a, b, tol = 1e-4) => Array.isArray(a) && a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= tol);
@@ -44,11 +48,12 @@ const modes = {
     check('an unknown space is refused and nothing changes', bad === false && (await page.evaluate(() => window.room.space)) === 'ocean');
     await page.evaluate(() => window.room.setEnvironment('white'));
     await sleep(500);
-    const white = await pixel(page, 0.5, 0.02);
+    // The page's toolbar lies over the top of the picture, so the sky is read under it (y = 96 of 800), above the chat.
+    const white = await pixel(page, 0.5, 0.12);
     check('the white space draws a light sky', white.every((v) => v > 225), white.join(','));
     await page.evaluate(() => window.room.setEnvironment('night'));
     await sleep(500);
-    const night = await pixel(page, 0.5, 0.02);
+    const night = await pixel(page, 0.5, 0.12);
     check('the night space draws a dark sky', night.every((v) => v < 70), night.join(','));
     check('no page errors', errors.length === 0, errors.slice(0, 5).join(' | '));
     return browser;
@@ -216,9 +221,7 @@ const modes = {
     check('and one VR session', now.mode === 'vr' && now.session, JSON.stringify(now));
     const drawn = await page.evaluate(() => window.room._test.world.renderer.xr.getFoveation());
     check('the session draws with no foveation (three.js would start at 1)', drawn === 0, String(drawn));
-    const HOW_TO = 'Room: To type: point at the message box below and pull the trigger, or pinch.' +
-      ' | Room: To move this panel: point at the grey bar under it and hold the trigger or a pinch. Same for the orb.' +
-      ' | Room: A or X: hold and talk. B or Y: next space. Right stick: scroll.';
+    const HOW_TO = HOW_TO_LINES.map((line) => 'Room: ' + line).join(' | ');
     check('on entering, the panel tells how to type, how to move things and what the buttons do', (await chatText(page)) === HOW_TO, await chatText(page));
     const init = await page.evaluate(() => ({ mode: window.__lastMode, optional: window.__lastInit.optionalFeatures }));
     check('the session is asked for with hand tracking', init.mode === 'immersive-vr' && init.optional.includes('hand-tracking'), JSON.stringify(init));
@@ -325,6 +328,63 @@ const modes = {
     const tuned = await enter('?scale=1.2');
     check('?scale=1.2 asks for scale 1.2, with no foveation', tuned.mode === 'vr' && tuned.foveation === 0 && JSON.stringify(tuned.scales) === '[1.2]', JSON.stringify(tuned));
     check('and the log says so (?scale=1.2)', logged(tuned, 'asked foveation 0, scale 1.2 \\(\\?scale=1\\.2\\)'), tuned.drawn.join(' | '));
+    check('no page errors', errors.length === 0, errors.slice(0, 5).join(' | '));
+    return browser;
+  },
+
+  async blocked() {
+    const { browser, page, errors } = await openBrowser();
+    check('the room reports ready', await loadRoom(page));
+    // Each address is asked for by a page script and raced against a timer of 3 s: refused means within 1 s.
+    const ask = (address) => page.evaluate(async (address) => {
+      const start = performance.now();
+      const outcome = await Promise.race([
+        fetch(address, { mode: 'no-cors' }).then(() => 'answered', () => 'refused'),
+        new Promise((resolve) => setTimeout(() => resolve('waiting'), 3000)),
+      ]);
+      return { outcome, ms: Math.round(performance.now() - start) };
+    }, address);
+    for (const address of ['http://192.0.2.1/', 'http://outside.invalid/']) {
+      const got = await ask(address);
+      check(`a request to ${address} is refused within a second`, got.outcome === 'refused' && got.ms < 1000, JSON.stringify(got));
+      const noted = errors.filter((e) => e.startsWith(`request failed: ${address} net::ERR_NAME_NOT_RESOLVED`));
+      check(`and the harness noted it as a failed request`, noted.length === 1, errors.join(' | '));
+    }
+    const other = errors.filter((e) => !e.startsWith('request failed: http://192.0.2.1/ net::ERR_NAME_NOT_RESOLVED')
+      && !e.startsWith('request failed: http://outside.invalid/ net::ERR_NAME_NOT_RESOLVED') && !e.includes('ERR_NAME_NOT_RESOLVED'));
+    check('no other page errors', other.length === 0, other.slice(0, 5).join(' | '));
+    return browser;
+  },
+
+  async fps() {
+    const { browser, page, errors } = await openBrowser();
+    const title = () => page.evaluate(() => window.room._test.panel.titleText());
+    // With the switch: the title shows the numbers, and the end of the session leaves a line in the log.
+    check('the room reports ready (?fps=1)', await loadRoom(page, '?fps=1'));
+    check('the meter is there', await page.evaluate(() => window.room._test.meter != null));
+    let logFrom = kbLogLength();
+    await (await keyboardFrame(page)).click('#vr');
+    await page.waitForFunction(() => window.room.mode === 'vr', { timeout: 5000 }).catch(() => {});
+    await page.waitForFunction(() => /^\d+ fps, slowest \d+ ms$/.test(window.room._test.panel.titleText()), { timeout: 4000 }).catch(() => {});
+    const shown = await title();
+    const fps = Number((shown.match(/^(\d+) fps/) || [])[1]);
+    check('within 4 s the title shows the frames a second and the slowest frame', /^\d+ fps, slowest \d+ ms$/.test(shown), shown);
+    check('the frame rate is plausible (5 to 120)', fps >= 5 && fps <= 120, shown);
+    await page.evaluate(() => window.room._test.world.exitXR());
+    const lines = await kbLogSince(logFrom, /frames: /);
+    check('leaving leaves a line about the frames in the keyboard log', lines.some((l) => /frames: \d+ a second, slowest \d+ ms, longest slow run \d+\.\d\d s$/.test(l)), lines.join(' | '));
+    // Without the switch: nothing of this happens.
+    check('the room reports ready (no switch)', await loadRoom(page));
+    check('there is no meter', await page.evaluate(() => window.room._test.meter === null));
+    logFrom = kbLogLength();
+    await (await keyboardFrame(page)).click('#vr');
+    await page.waitForFunction(() => window.room.mode === 'vr', { timeout: 5000 }).catch(() => {});
+    await sleep(3000);
+    check('the title stays Claude room', (await title()) === 'Claude room', await title());
+    await page.evaluate(() => window.room._test.world.exitXR());
+    await sleep(1500);
+    const later = (await kbLogSince(logFrom, /frames: /, 100)).filter((l) => l.includes('frames: '));
+    check('and the log gets no line about frames', later.length === 0, later.join(' | '));
     check('no page errors', errors.length === 0, errors.slice(0, 5).join(' | '));
     return browser;
   },
