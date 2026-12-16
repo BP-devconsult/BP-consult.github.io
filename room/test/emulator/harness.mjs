@@ -49,18 +49,17 @@ export const bridgeLog = [];
 /**
  * Starts bridge/server.js and waits until it answers. A bridge that already runs is not used: it may be running
  * older code, and its pairing code cannot be read from here.
- * options.config: settings for this run (the speech engine, for one). The bridge then reads a temporary file with
- * them in place of bridge/config.json. A later call without options starts the bridge the same way again.
+ * options.config: settings for this run (the speech engine, for one). The bridge always reads a temporary file with
+ * them (and a temporary data folder) in place of bridge/config.json. A later call without options starts the bridge the same way again.
  */
 export async function startBridge(options = bridgeOptions) {
   bridgeOptions = options;
   if (await healthy()) throw new Error(`A bridge already answers at ${PAGE}. Stop it first: these tests start their own.`);
   const env = { ...process.env };
-  if (options.config) {
-    const file = path.join(tempFolder('room-bridge-'), 'config.json');
-    fs.writeFileSync(file, JSON.stringify({ port: PORT, host: '127.0.0.1', ...options.config }));
-    env.BRIDGE_CONFIG = file;
-  }
+  // Always a config of its own, so that the data folder is a temporary one and never the person's.
+  const file = path.join(tempFolder('room-bridge-'), 'config.json');
+  fs.writeFileSync(file, JSON.stringify({ port: PORT, host: '127.0.0.1', dataDir: tempFolder('room-data-'), ...options.config }));
+  env.BRIDGE_CONFIG = file;
   bridge = spawn(process.execPath, ['server.js'], { cwd: path.join(repoRoot, 'bridge'), stdio: ['ignore', 'pipe', 'pipe'], env });
   const keep = (b) => { bridgeLog.push(String(b)); if (bridgeLog.length > 200) bridgeLog.shift(); };
   bridge.stdout.on('data', keep); bridge.stderr.on('data', keep);
@@ -145,9 +144,20 @@ export async function openBrowser({ inject = null, injectArg = null, slowStart =
 export async function loadRoom(page, query = '', timeout = 30000) {
   const params = new URLSearchParams(query);
   if (!params.has('kb')) params.set('kb', FRAME + '/kb.html');
+  if (!params.has('agent')) params.set('agent', 'fake');
   await page.goto(`${PAGE}/?${params}`, { waitUntil: 'load' });
   try { await page.waitForFunction(() => window.room && window.room.ready === true, { timeout }); return true; }
   catch { return false; }
+}
+
+/**
+ * Loads the room in the real world: for the suites that start no agent and check the room's own first words
+ * (room.mjs, controls.mjs). Every other suite uses loadRoom, which asks for the try-out world (?agent=fake).
+ */
+export function loadRealRoom(page, query = '', timeout = 30000) {
+  const params = new URLSearchParams(query);
+  params.set('agent', 'real');
+  return loadRoom(page, params.toString(), timeout);
 }
 
 /** The helper frame (kb.html), once it has said hello and its Enter buttons can be pressed. */

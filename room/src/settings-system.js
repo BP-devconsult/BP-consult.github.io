@@ -1,6 +1,9 @@
 import { createSystem, Vector3 } from '@iwsdk/core';
 import { helpCard } from './controls-list.js';
 import { headOf } from './head.js';
+import { FOLDER_SLOTS, START_WORDS } from './agents/start-form.js';
+import { FOLDER_WORDS, OPEN_SLOTS } from './agents/folder-picker.js';
+import { createForget, ruleRows, setupLines, RULE_ROWS, SETUP_WORDS } from './agents/setup-view.js';
 import { spaceNames } from './spaces.js';
 import { onPress } from './ui/press.js';
 import { inFront } from './windows/pose.js';
@@ -12,6 +15,7 @@ const AHEAD_M = 0.9; // how far in front of the person the window opens
 const DROP_M = 0.1; // and how far under their eyes
 const ON = { borderColor: '#d97757', borderWidth: 0.6, fontWeight: 700 }; // the space in use: not by color alone
 const OFF = { borderColor: '#4a4c53', borderWidth: 0.2, fontWeight: 400 };
+const MODEL_SLOTS = 4; // model places on the start page, two rows of two; a longer list shows its first four
 
 const capital = (name) => name.charAt(0).toUpperCase() + name.slice(1);
 
@@ -33,6 +37,12 @@ export class SettingsSystem extends createSystem({}) {
     this.helpTextEl = el('st-help-text');
     this.mainEl = el('st-main');
     this.helpPageEl = el('st-help-page');
+    this.agentsPageEl = el('st-agents-page');
+    this.agentsButtonEl = el('st-agents');
+    this.startPageEl = el('st-start-page');
+    this.startButtonEl = el('st-start');
+    this.openPageEl = el('st-open-page');
+    this.form = null;
     this.slots = [];
     for (let i = 1; i <= SLOTS; i++) {
       const name = spaceNames[i - 1];
@@ -60,7 +70,34 @@ export class SettingsSystem extends createSystem({}) {
     this.cleanupFuncs.push(
       onPress(this.bringEl, () => this.actions.bring && this.actions.bring()),
       onPress(el('st-help'), () => this.setPage(this.pageName === 'main' ? 'help' : 'main')),
+      onPress(this.agentsButtonEl, () => this.openAgents()),
+      onPress(this.startButtonEl, () => this.openStart()),
       onPress(el('st-close'), () => this.close()),
+    );
+    // The Agents page: sign-in, models, the always-allowed rules and the two steps that forget all devices.
+    this.signInEl = el('st-signin');
+    this.modelsEl = el('st-models');
+    this.rulesNoteEl = el('st-rules-note');
+    this.forgetNoteEl = el('st-forget-note');
+    this.forget = createForget();
+    this.shownRules = [];
+    this.ruleEls = Array.from({ length: RULE_ROWS }, (_, k) => {
+      const rule = { id: '', row: el('st-rule-' + (k + 1)), text: el('st-rule-text-' + (k + 1)) };
+      rule.row.setProperties({ display: 'none' });
+      this.cleanupFuncs.push(onPress(el('st-rule-remove-' + (k + 1)), () => rule.id && this.actions.removeRule && this.actions.removeRule(rule.id)));
+      return rule;
+    });
+    this.forgetEls = {
+      forget: el('st-forget'),
+      yes: el('st-forget-yes'),
+      keep: el('st-forget-keep'),
+      texts: [el('st-forget-text'), el('st-forget-yes-text'), el('st-forget-keep-text')],
+    };
+    this.cleanupFuncs.push(
+      onPress(el('st-refresh'), () => this.actions.setup && this.actions.setup()),
+      onPress(this.forgetEls.forget, () => { this.forget.press(); this.drawForget(); }),
+      onPress(this.forgetEls.yes, () => { const go = this.forget.yes(); this.drawForget(); if (go && this.actions.forgetDevices) this.actions.forgetDevices(); }),
+      onPress(this.forgetEls.keep, () => { this.forget.keep(); this.drawForget(); }),
     );
     // The help page is filled once, from the one list of what controllers and hands do.
     const card = helpCard();
@@ -73,10 +110,115 @@ export class SettingsSystem extends createSystem({}) {
       group.title.setProperties({ text: made.title });
       group.lines.forEach((line, k) => line.setProperties(k < made.lines.length ? { text: made.lines[k], display: 'flex' } : { display: 'none' }));
     });
+    this.showRules([], () => null);
+    this.drawForget();
+    this.initStart(el);
+    this.initFolders(el);
     this.setPage('main');
   }
 
-  /** Says what the window's buttons do: { space(name), bring(), useVoice(id), playVoice(id) }. A call keeps the actions it does not name. */
+  // The start page: the name box, four folder slots, four model slots, Start and the note.
+  initStart(el) {
+    this.nameEl = el('st-start-name');
+    this.nameTextEl = el('st-start-name-text');
+    this.startNoteEl = el('st-start-note');
+    this.goEl = el('st-start-go');
+    this.folderEls = Array.from({ length: FOLDER_SLOTS }, (_, k) => ({ button: el('st-folder-' + (k + 1)), text: el('st-folder-text-' + (k + 1)) }));
+    this.modelEls = Array.from({ length: MODEL_SLOTS }, (_, k) => ({ button: el('st-model-' + (k + 1)), text: el('st-model-text-' + (k + 1)) }));
+    this.nameHover = new Set(); // ids of the pointers that are on the name box
+    const enter = (e) => this.nameHover.add(e.pointerId);
+    const leave = (e) => this.nameHover.delete(e.pointerId);
+    this.nameEl.addEventListener('pointerenter', enter);
+    this.nameEl.addEventListener('pointerleave', leave);
+    this.cleanupFuncs.push(
+      () => this.nameEl.removeEventListener('pointerenter', enter),
+      () => this.nameEl.removeEventListener('pointerleave', leave),
+      onPress(this.goEl, () => this.form && this.form.start()),
+    );
+    this.folderEls.forEach((slot, i) => this.cleanupFuncs.push(onPress(slot.button, () => this.form && this.form.pickFolder(i))));
+    this.modelEls.forEach((slot, i) => this.cleanupFuncs.push(onPress(slot.button, () => this.form && this.form.pickModel(i))));
+    this.typedName = null; // the text with its caret while the name is being typed, else null
+    this.drawStart();
+  }
+
+  // The Folders page: a title, four slots and a note.
+  initFolders(el) {
+    this.picker = null;
+    this.openEls = Array.from({ length: OPEN_SLOTS }, (_, k) => ({ button: el('st-open-' + (k + 1)), text: el('st-open-text-' + (k + 1)) }));
+    this.openTitleEl = el('st-open-title');
+    this.openNoteEl = el('st-open-note');
+    this.openEls.forEach((slot, i) => this.cleanupFuncs.push(onPress(slot.button, () => this.picker && this.picker.open(i))));
+    this.drawFolders();
+  }
+
+  /** Hands the Folders page the picker whose view it draws and whose slots a press calls. */
+  bindFolders(picker) {
+    this.picker = picker;
+    this.cleanupFuncs.push(picker.onChange(() => this.drawFolders()));
+    this.drawFolders();
+  }
+
+  /** Draws the Folders page from the picker's view. */
+  drawFolders() {
+    if (!this.openEls) return;
+    const view = this.picker ? this.picker.view() : { title: FOLDER_WORDS.title(FOLDER_WORDS.someAgent), folders: [], note: '' };
+    this.openTitleEl.setProperties({ text: view.title });
+    this.openEls.forEach((slot, i) => {
+      const item = view.folders[i];
+      slot.button.setProperties(item ? { display: 'flex', opacity: item.state === 'closed' ? 1 : 0.4 } : { display: 'none' });
+      if (item) slot.text.setProperties({ text: item.text });
+    });
+    this.openNoteEl.setProperties(view.note ? { text: view.note, display: 'flex' } : { display: 'none' });
+  }
+
+  /** Hands the page the form that starts an agent: the page draws its view and the slots call it. */
+  bindStart(form) {
+    this.form = form;
+    this.cleanupFuncs.push(form.onChange(() => this.drawStart()));
+    this.drawStart();
+  }
+
+  /** Shows the start page and asks the form for the folders. */
+  openStart() {
+    this.setPage('start');
+    if (this.form) this.form.load();
+  }
+
+  /** True while that hand's ray is on the name box (any pointer without a hand). */
+  nameHovered(hand) {
+    if (!this.nameHover) return false;
+    if (hand !== 'left' && hand !== 'right') return this.nameHover.size > 0;
+    const pointers = this.world.input.multiPointers;
+    const ray = pointers && pointers[hand] && pointers[hand].getPointer('ray');
+    return !!ray && this.nameHover.has(ray.id);
+  }
+
+  /** Shows what is being typed in the name box, with a caret, or the form's own text when not active. */
+  typingName(text, active) {
+    this.typedName = active ? String(text).replace(/\n/g, ' ') + '|' : null;
+    this.drawStart();
+  }
+
+  /** Draws the start page from the form's view. */
+  drawStart() {
+    if (!this.nameEl) return;
+    const view = this.form ? this.form.view() : { name: START_WORDS.nameInvite, folders: [], models: [], canStart: false, note: '' };
+    const typing = this.typedName !== null;
+    const named = typing || view.name !== START_WORDS.nameInvite;
+    this.nameTextEl.setProperties({ text: typing ? this.typedName : view.name, color: named ? '#fafaf7' : '#9aa0aa' });
+    this.nameEl.setProperties({ borderColor: typing ? '#d97757' : '#4a4c53' });
+    const slots = (els, items) => els.forEach((slot, i) => {
+      const item = items[i];
+      slot.button.setProperties(item ? { display: 'flex', ...(item.chosen ? ON : OFF) } : { display: 'none' });
+      if (item) slot.text.setProperties({ text: item.text, fontWeight: item.chosen ? ON.fontWeight : OFF.fontWeight });
+    });
+    slots(this.folderEls, view.folders);
+    slots(this.modelEls, view.models);
+    this.goEl.setProperties({ opacity: view.canStart ? 1 : 0.4 });
+    this.startNoteEl.setProperties(view.note ? { text: view.note, display: 'flex' } : { display: 'none' });
+  }
+
+  /** Says what the window's buttons do: { space(name), bring(), useVoice(id), playVoice(id), setup(), removeRule(ruleId), forgetDevices() }. A call keeps the actions it does not name. */
   bind(actions) { Object.assign(this.actions, actions); }
 
   get shown() { return !!this.panel && this.panel.visible; }
@@ -126,10 +268,67 @@ export class SettingsSystem extends createSystem({}) {
     this.noteEl.setProperties(note ? { text: note, display: 'flex' } : { display: 'none' });
   }
 
+  /** Shows the Agents page, asks the bridge for the setup and starts the forget steps over. */
+  openAgents() {
+    this.forget.reset();
+    this.setPage('agents');
+    this.showSetup({ status: 'asking' });
+    this.showRules([], () => null);
+    this.drawForget();
+    if (this.actions.setup) this.actions.setup();
+  }
+
+  /** Fills the sign-in and models parts from a state: { status: 'asking' | 'offline' | 'refused' | 'ready', reason?, result? }. */
+  showSetup(state) {
+    if (!this.panel) return;
+    const lines = setupLines(state);
+    this.signInEl.setProperties({ text: lines.signIn });
+    this.modelsEl.setProperties(lines.models ? { text: lines.models, display: 'flex' } : { display: 'none' });
+  }
+
+  /** Fills the rule rows from the rules (`{ id, agentId, tool, folder }`) and `agentName(agentId)`, which gives a name or null. */
+  showRules(rules, agentName) {
+    if (!this.panel) return;
+    const shown = ruleRows(rules, agentName);
+    this.ruleEls.forEach((rule, i) => {
+      const made = shown.rows[i];
+      rule.id = made ? made.id : '';
+      if (made) rule.text.setProperties({ text: made.text });
+      rule.row.setProperties({ display: made ? 'flex' : 'none' });
+    });
+    this.rulesNoteEl.setProperties(shown.note ? { text: shown.note, display: 'flex' } : { display: 'none' });
+  }
+
+  /** Hands the bridge's answer to forgetting all devices to the steps. */
+  forgetAnswer(ok, reason) {
+    if (!this.panel) return;
+    this.forget.answer(ok, reason);
+    this.drawForget();
+  }
+
+  drawForget() {
+    const view = this.forget.view();
+    this.forgetNoteEl.setProperties(view.note ? { text: view.note, display: 'flex' } : { display: 'none' });
+    const state = this.forget.state;
+    this.forgetEls.forget.setProperties({ display: state !== 'confirm' && view.buttons.length > 0 ? 'flex' : 'none' });
+    this.forgetEls.yes.setProperties({ display: state === 'confirm' ? 'flex' : 'none' });
+    this.forgetEls.keep.setProperties({ display: state === 'confirm' ? 'flex' : 'none' });
+    // The shown words come from the view, so that the window never says more than the steps do.
+    const [first, second] = view.buttons;
+    this.forgetEls.texts[0].setProperties({ text: state === 'confirm' ? SETUP_WORDS.forget : first || SETUP_WORDS.forget });
+    this.forgetEls.texts[1].setProperties({ text: state === 'confirm' ? first : SETUP_WORDS.forgetYes });
+    this.forgetEls.texts[2].setProperties({ text: state === 'confirm' ? second : SETUP_WORDS.forgetKeep });
+  }
+
   setPage(name) {
     this.pageName = name;
     this.mainEl.setProperties({ display: name === 'main' ? 'flex' : 'none' });
     this.helpPageEl.setProperties({ display: name === 'help' ? 'flex' : 'none' });
+    this.agentsPageEl.setProperties({ display: name === 'agents' ? 'flex' : 'none' });
+    this.startPageEl.setProperties({ display: name === 'start' ? 'flex' : 'none' });
+    this.openPageEl.setProperties({ display: name === 'folders' ? 'flex' : 'none' });
+    this.startButtonEl.setProperties({ display: name === 'main' ? 'flex' : 'none' });
+    this.agentsButtonEl.setProperties({ display: name === 'main' ? 'flex' : 'none' });
     this.helpTextEl.setProperties({ text: name === 'main' ? 'Help' : 'Back' });
   }
 
@@ -144,7 +343,7 @@ export class SettingsSystem extends createSystem({}) {
   look() {
     const hidden = (element) => element.properties.peek().display === 'none';
     const text = (element) => { const t = element.properties.peek().text; return t == null ? '' : String(t); };
-    if (!this.panel) return { shown: false, page: 'main', title: '', helpButton: '', bring: false, spaces: [], help: [], note: '', voices: [] };
+    if (!this.panel) return { shown: false, page: 'main', start: { name: '', folders: [], chosenFolder: -1, models: [], chosenModel: -1, canStart: false, note: '' }, folders: { title: '', slots: [], states: [], dimmed: [], note: '' }, title: '', helpButton: '', bring: false, spaces: [], help: [], note: '', voices: [], agents: { signIn: '', models: '', rules: [], rulesNote: '', forgetNote: '', forgetButtons: [] } };
     return {
       shown: this.shown,
       page: this.pageName,
@@ -162,6 +361,30 @@ export class SettingsSystem extends createSystem({}) {
         use: text(row.use),
         on: row.row.properties.peek().borderTopWidth === ON.borderWidth,
       })),
+      start: {
+        name: this.form ? this.form.view().name === START_WORDS.nameInvite ? '' : this.form.view().name : '',
+        folders: this.folderEls.filter((slot) => !hidden(slot.button)).map((slot) => text(slot.text)),
+        chosenFolder: this.folderEls.findIndex((slot) => !hidden(slot.button) && slot.button.properties.peek().borderTopWidth === ON.borderWidth),
+        models: this.modelEls.filter((slot) => !hidden(slot.button)).map((slot) => text(slot.text)),
+        chosenModel: this.modelEls.findIndex((slot) => !hidden(slot.button) && slot.button.properties.peek().borderTopWidth === ON.borderWidth),
+        canStart: this.goEl.properties.peek().opacity === 1,
+        note: hidden(this.startNoteEl) ? '' : text(this.startNoteEl),
+      },
+      folders: {
+        title: text(this.openTitleEl),
+        slots: this.openEls.filter((slot) => !hidden(slot.button)).map((slot) => text(slot.text)),
+        states: this.picker ? this.picker.view().folders.map((f) => f.state) : [],
+        dimmed: this.openEls.filter((slot) => !hidden(slot.button)).map((slot) => slot.button.properties.peek().opacity !== 1),
+        note: hidden(this.openNoteEl) ? '' : text(this.openNoteEl),
+      },
+      agents: {
+        signIn: text(this.signInEl),
+        models: hidden(this.modelsEl) ? '' : text(this.modelsEl),
+        rules: this.ruleEls.filter((rule) => !hidden(rule.row)).map((rule) => text(rule.text)),
+        rulesNote: hidden(this.rulesNoteEl) ? '' : text(this.rulesNoteEl),
+        forgetNote: hidden(this.forgetNoteEl) ? '' : text(this.forgetNoteEl),
+        forgetButtons: [this.forgetEls.forget, this.forgetEls.yes, this.forgetEls.keep].map((button, i) => [button, this.forgetEls.texts[i]]).filter(([button]) => !hidden(button)).map(([, label]) => text(label)),
+      },
       help: this.helpEl.map((group) => ({ title: text(group.title), lines: group.lines.filter((line) => !hidden(line)).map(text) })),
     };
   }

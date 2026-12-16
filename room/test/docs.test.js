@@ -46,14 +46,16 @@ test('the headset check says what to do when typing fails and what to send back'
 test('the headset check carries what the build side could not test and what is new in this stage', () => {
   const text = headsetCheck();
   for (const [what, pattern] of [
-    ['the floor against the lower edge of the panel', /floor[^.]*lower edge|lower edge[^.]*floor/i],
-    ['the microphone question before VR', /asks for the microphone first/i],
+    ['a card waits a whole minute', /wait one whole minute/i],
+    ['nothing answers by itself', /must still wait/i],
+    ['a restart keeps the pairing', /no new code/i],
+    ['the home room first', /home room opens first/i],
+    ['the folders of the config', /Only the folders of your config/],
+    ['switching within five seconds', /within five seconds/i],
     ['sharp text', /sharp/i],
-    ['pairing again after the bridge restart', /pair/i],
-    ['B or Y opens the Settings window', /B or Y opens the Settings window/],
-    ['the talk pinch is thumb and middle finger', /thumb and middle finger/i],
-    ['a tilted window stays at the same angle', /same angle/i],
-    ['an older bridge is told to be restarted', /"Restart the bridge on the PC to finish the update\."/],
+    ['the Agent SDK\'s download', /about 38 MB/],
+    ['the sign-in', /claude auth login/],
+    ['a pairing lasts', /30 days/],
   ]) assert.match(text, pattern, what);
 });
 
@@ -78,7 +80,7 @@ const design = () => read('..', 'docs', 'DESIGN.md');
 
 test('the headset check tells how to talk and what to send back about it', () => {
   const text = headsetCheck();
-  assert.match(text, /^# .*stage 2C/m);
+  assert.match(text, /^# .*stage 3A\.1/m);
   assert.match(text, /hold A or X/i);
   assert.match(text, /voice-check/);
   for (const [what, pattern] of [
@@ -90,15 +92,42 @@ test('the headset check tells how to talk and what to send back about it', () =>
   ]) assert.match(text, pattern, what);
 });
 
+/** The .js files of the bridge (not node_modules, not test), joined: where the texts of the bridge are said. */
+function bridgeSource() {
+  const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    if (entry.name === 'node_modules' || entry.name === 'test') return [];
+    const full = path.join(dir, entry.name);
+    return entry.isDirectory() ? walk(full) : entry.name.endsWith('.js') ? [full] : [];
+  });
+  return walk(path.join(roomDir, '..', 'bridge')).map((file) => fs.readFileSync(file, 'utf8')).join('\n');
+}
+
+/** A .js source without its comments: each /* ... *\/ block, and // to the end of the line (not the // of an address). */
+const withoutComments = (code) => code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:\\])\/\/.*$/gm, '$1');
+
 test('what the headset check quotes from the room is what the room says', () => {
   const text = headsetCheck();
   const uikitml = fs.readdirSync(path.join(roomDir, 'public', 'ui')).filter((name) => name.endsWith('.uikitml')).map((name) => read('public', 'ui', name));
-  const room = sourceFiles(path.join(roomDir, 'src')).map((file) => fs.readFileSync(file, 'utf8')).join('\n') + read('index.html') + uikitml.join('\n');
-  for (const said of ['Hold to talk', 'Listening', 'Thinking', 'Mic starting', 'Did not catch that', 'Voice is not ready', 'Mic problem',
-    'A or X: hold and talk.', 'Allow the microphone, then the room opens.', 'Face me', 'Bring the chat here', 'Chat moved', 'With controllers',
-    'With hands', 'In use', 'Restart the bridge on the PC to finish the update.']) {
+  // A word that stands only in a comment is not something the room says.
+  const room = sourceFiles(path.join(roomDir, 'src')).map((file) => withoutComments(fs.readFileSync(file, 'utf8'))).join('\n') + read('index.html') + uikitml.join('\n');
+  // [what the document says, what the code says when that is only part of it]
+  for (const [said, inCode = said] of [['Type a message'], ['New agent'], ['Pull the trigger here to type a name.'], ['Start'], ['Pull the trigger here to type.'],
+    ['Ada asks for your OK.', ' asks for your OK.'], ['Allow'], ['Deny'], ['Always allow in this folder'], ['Answer in your own words'],
+    ['Take a careful look: this can delete things or run a command on your computer.'], ['Stop'], ['Model: Sonnet', 'Model: '], ['Ask first'], ['Edits OK'],
+    ['No prompts?'], ['Press again'], ['No prompts'], ['Folders'], ['Folders for Ada', 'Folders for '], ['its own folder'], ['It works there from your next message.'],
+    ['Rooms'], ['New room from here'], ['Take this summary into the new room.'], ['"Yes"', "tick: 'Yes', untick: 'No'"], ['Try again'], ['Create room'], ['Open'],
+    ['You are in the room "Launch" now.', 'You are in the room "'], ['You are in the home room already.'], ['Rename'], ['Duplicate'], ['Archive'], ['Delete'],
+    ['Delete this room?'], ['Keep'], ['Agents'], ['Forget all devices'], ['Yes, forget them'], ['Stop waiting'], ['needs you'], ['working'], ['done']]) {
     assert.ok(text.includes(said), `the headset check quotes: ${said}`);
-    assert.ok(room.includes(said), `the room says: ${said}`);
+    assert.ok(room.includes(inCode), `the room says: ${inCode}`);
+  }
+  const bridge = bridgeSource();
+  for (const said of ['Stopped. Send a message to go on.', 'The rest is in the window.',
+    'No agent chat is picked, so no agent got it. Pick an agent chat window, then say it again there.',
+    'The agent is busy right now. Wait until it is done, or stop it, then open the folder again.',
+    'The PC cannot reach the internet, so the agent cannot answer. Check the connection of the PC, then send your message again.']) {
+    assert.ok(text.includes(said), `the headset check quotes: ${said}`);
+    assert.ok(bridge.includes(said), `the bridge says: ${said}`);
   }
   assert.doesNotMatch(text, /Test mic/, 'the page has no Test mic button any more');
 });
@@ -111,35 +140,52 @@ function part(text, from, to) {
   return text.slice(start, end < 0 ? undefined : end);
 }
 
-// What only a Quest can show about stage 2C: the keyboard still types, windows keep their angle, hands talk without
-// listening by themselves, the wrist ball, Settings, scrolling on whole rows, the frame rate, and a pause.
-test('the headset check asks for what only a Quest can show about stage 2C', () => {
+// What only a Quest can show about stage 3A.1: the keyboard still types, cards wait for the person, stop works,
+// the levels, the folders, the windows, the rooms, a restart, the frame rate.
+test('the headset check asks for what only a Quest can show about stage 3A.1', () => {
   const text = headsetCheck();
   for (const [from, to, checks] of [
-    ['2. **Type.**', '3. **Move and tilt.**', [['the Quest keyboard types (rule X-4)', /Quest keyboard/], ['the check mark sends', /check mark/]]],
-    ['3. **Move and tilt.**', '4. **Talk with a controller.**', [['"Face me" turns the chat back', /"Face me"/], ['the place comes back after a reload', /reload/i], ['at the same angle', /same angle/i],
-      ['"Bring the chat here" brings it in front', /"Bring the chat here"/], ['the chat is told to have moved', /"Chat moved"/], ['typing again afterwards', /type once more/i]]],
-    ['5. **Talk with your hands.**', '6. **The wrist bubble.**', [['ten short messages by hand', /ten short messages/i], ['how many were heard at the first try', /first try/i],
-      ['the room never listens by itself', /never start to listen by itself/i], ['a hand behind the back ends the message', /behind your back/i]]],
-    ['6. **The wrist bubble.**', '7. **Settings.**', [['a tap by the index finger of the other hand', /index finger of your other hand/i], ['the Settings window opens', /Settings window opens/i]]],
-    ['7. **Settings.**', '8. **Scroll.**', [['B or Y', /B or Y/], ['the help card', /"Help"/], ['a voice is tried', /"Play"/], ['the voice in use', /"In use"/], ['the choice stays after a reload', /Reload the page/]]],
-    ['8. **Scroll.**', '9. **Smoothness.**', [['the text rests on a whole row', /whole row/i]]],
-    ['9. **Smoothness.**', '10. **After a pause.**', [['the frame meter switch', /`\?fps=1`/], ['the frame rate to hold', /72 or more/], ['the switch is taken out again', /take `\?fps=1` out/i]]],
-    ['10. **After a pause.**', '11. **Passthrough.**', [['the headset off for half a minute', /headset off for half a minute/i], ['what the panel says when the microphone failed', /"Mic problem"/]]],
+    ['4. **Type to the agent.**', '5. **Talk and listen.**', [['the Quest keyboard types (rule X-4)', /Quest keyboard/], ['the check mark sends', /check mark/], ['the way back', /\?layers=0/]]],
+    ['6. **A card that waits.**', '7. **A risky card, answered by voice.**', [['Allow by hand', /"Allow"/], ['a whole minute', /one whole minute/]]],
+    ['7. **A risky card, answered by voice.**', '8. **Always allow.**', [['by voice (rule X-7)', /Say "deny"/], ['a misheard word goes to Ada and is said again', /go to Ada as a message[^\n]*say "deny" again/]]],
+    ['10. **Stop.**', '11. **Model and permission level.**', [['by voice', /say "stop"/], ['by hand', /press "Stop"/], ['in two seconds', /two seconds/], ['before any answer', /before any answer/]]],
+    ['11. **Model and permission level.**', '12. **Another folder.**', [['no prompts', /"No prompts"/], ['the red label', /red label/]]],
+    ['12. **Another folder.**', '13. **Windows.**', [['the button', /press "Folders"/], ['the rule covers the own folder only', /only Ada's own folder/]]],
+    ['13. **Windows.**', '14. **Rooms.**', [['the small orb', /small orb/]]],
+    ['14. **Rooms.**', '15. **Start fresh.**', [['by voice', /Say "new room"/], ['by hand (rule X-7)', /press "Rooms"/], ['a word goes to Ada', /goes to Ada/], ['delete asks first', /"Delete this room\?"/]]],
+    ['15. **Start fresh.**', '16. **Restart the bridge.**', [['a word to remember after the fresh start', /remember the word lemon/]]],
+    ['16. **Restart the bridge.**', '17. **Without internet.**', [['no new code', /no new code/], ['the agent remembers the word', /it says lemon/]]],
+    ['19. **Smoothness.**', '20. **After a pause.**', [['the frame meter switch', /`\?fps=1`/], ['the frame rate to hold', /72 or more/], ['the switch is taken out again', /Take `\?fps=1` out/]]],
   ]) {
     const body = part(text, from, to);
     for (const [what, pattern] of checks) assert.match(body, pattern, `${from}: ${what}`);
   }
   const back = part(text, '## What to send back', '## Switches').split('\n');
-  const fromHands = back.find((line) => line.startsWith('- From step 5:'));
-  assert.ok(fromHands, 'what to send back from step 5');
-  for (const [what, pattern] of [
-    ['how many messages were heard at the first try', /first try/i],
-    ['whether the room listened when it had not been asked', /had not asked/i],
-  ]) assert.match(fromHands, pattern, what);
-  const fromSmooth = back.find((line) => line.startsWith('- From step 9:'));
-  assert.ok(fromSmooth, 'what to send back from step 9');
+  const fromTalk = back.find((line) => line.startsWith('- From step 5:'));
+  assert.ok(fromTalk, 'what to send back from step 5');
+  assert.match(fromTalk, /first try/i, 'how many messages were heard at the first try');
+  const fromSmooth = back.find((line) => line.startsWith('- From step 19:'));
+  assert.ok(fromSmooth, 'what to send back from step 19');
   assert.match(fromSmooth, /lowest frame rate/i, 'the lowest frame rate');
+});
+
+test('the headset check has the checks S13, S15 and S24 as parts of their own', () => {
+  const text = headsetCheck();
+  const s13 = part(text, '## Check S13', '\n## ');
+  assert.match(s13, /`\?s13=1`/);
+  assert.match(s13, /72 or more/);
+  const s15 = part(text, '## Check S15', '\n## ');
+  assert.match(s15, /Restart the PC/);
+  assert.match(s15, /admin rights/);
+  const s24 = part(text, '## Check S24', '\n## ');
+  assert.match(s24, /sign in to GitHub/i);
+  assert.match(s24, /five minutes/);
+});
+
+test('the headset check names no internal number', () => {
+  const text = headsetCheck();
+  assert.doesNotMatch(text, /\b(?:task|question|decision) \d/i);
+  for (const bad of ['\u2014', '\u2192', '->']) assert.ok(!text.includes(bad), 'no ' + bad);
 });
 
 test('the headset check counts its steps as it numbers them', () => {
@@ -255,4 +301,54 @@ test('the design says how the speech engines are run and which button talks', ()
     ['A or X is the talk button', /A or X/],
     ['where 2B stands', /Where it stands[^\n]*2B[^\n]*hold/i],
   ]) assert.match(text, pattern, what);
+});
+
+// ---------- stage 3A.1: the closing documents ----------
+
+test('the design note of 3A.1 holds every decision, as built, and what was decided for you', () => {
+  const text = read('..', 'docs', 'DESIGN-3A1.md');
+  const numbers = [...text.matchAll(/^(\d+)\. \*\*/gm)].map((match) => Number(match[1]));
+  assert.deepEqual(numbers, Array.from({ length: 56 }, (_, i) => i + 1), 'decisions 1 to 56, in order');
+  const at = ['## The decisions', '## Where the build differs from the plan', '## What was decided for you'].map((name) => text.indexOf('\n' + name + '\n'));
+  assert.ok(at[0] >= 0 && at[0] < at[1] && at[1] < at[2], 'the three parts are found in that order');
+  const decided = text.slice(at[2]);
+  let from = 0;
+  for (const n of [20, 32, 36, 42, 34, 49, 45]) {
+    const found = decided.indexOf(`(decision ${n})`, from);
+    assert.ok(found >= from, `(decision ${n}) is found, in order`);
+    from = found;
+  }
+  assert.equal(decided.split('\n').filter((line) => line.startsWith('- **')).length, 21, 'twenty-one lines for you');
+  for (const bad of ['—', '→', '->']) assert.ok(!text.includes(bad), 'no ' + bad);
+  assert.doesNotMatch(text, /\b(?:task|question) \d/i);
+});
+
+test('the design sends the reader to the note of 3A.1 and tells where it stands', () => {
+  const text = design();
+  assert.ok(text.includes('DESIGN-3A1.md'));
+  const stands = text.split('\n').find((line) => line.startsWith('**Where it stands'));
+  assert.ok(stands, 'the paragraph on where it stands is found');
+  assert.match(stands, /3A\.1/);
+  assert.match(stands, /agreed on 2026-12-08/);
+  assert.match(stands, /2B[^\n]*hold/i);
+  assert.doesNotMatch(part(text, '## Agents and permissions', '\n## '), /yes, I'm sure/);
+});
+
+test('the bridge README tells every config key', () => {
+  const readme = bridgeReadme();
+  const settings = part(readme, '\n## Settings\n', '\n## ');
+  const example = JSON.parse(read('..', 'bridge', 'config.example.json'));
+  const keys = [...Object.keys(example), ...Object.keys(example.agents), ...Object.keys(example.speech)];
+  for (const key of keys) assert.ok(settings.includes('`' + key + '`'), 'the Settings part tells: ' + key);
+  assert.ok(!readme.includes('tokenHours'));
+});
+
+test('the bridge README tells how the agents are set up, and what that fetches', () => {
+  const readme = bridgeReadme();
+  const agents = part(readme, '\n## Agents\n', '\n## ');
+  for (const word of ['bridge/agents/sdk', 'npm install --omit=optional --ignore-scripts', 'about 38 MB', '315 MB', 'claude auth login', 'folders', '?agent=fake']) assert.ok(agents.includes(word), 'the Agents part holds: ' + word);
+  const data = part(readme, '\n## The data folder\n', '\n## ');
+  for (const word of ['vr-room-data', '.broken']) assert.ok(data.includes(word), 'the data folder part holds: ' + word);
+  for (const word of ['npm run forget-devices', 'npm run shortcut', '30 days']) assert.ok(readme.includes(word), 'the README holds: ' + word);
+  for (const word of ['Restarting the bridge forgets all pairings', 'forgotten all pairings', '12 hours']) assert.ok(!readme.includes(word), 'the README no longer holds: ' + word);
 });

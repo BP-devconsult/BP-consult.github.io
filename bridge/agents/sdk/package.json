@@ -1,0 +1,10 @@
+{
+  "name": "vr-bridge-agent-sdk",
+  "private": true,
+  "type": "module",
+  "description": "The Claude Agent SDK for the bridge. Install on the PC with: npm install --omit=optional --ignore-scripts",
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.347",
+    "zod": "^4.0.0"
+  }
+}

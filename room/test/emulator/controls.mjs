@@ -1,5 +1,6 @@
 // Emulator tests for the controller buttons in the built room. Build first (npm run build), then:
 //   node test/emulator/controls.mjs [mode ...]      (no mode: all of them)
+// This suite loads the real world (loadRealRoom): it starts no agent and checks the room's own first words.
 // Modes:
 //   buttons     B and Y open and close Settings, once per press, and the space stays as it is; the other buttons and
 //               the sticks change nothing, and no stick moves or turns the person
@@ -13,7 +14,8 @@
 //               but stays upright, and stays where it is let go; the orb is dragged the same way; a trigger held
 //               on the message bar or on the orb's halo drags nothing
 //   hands       with tracked hands instead of controllers: pointing and pinching drags the panel and the orb
-import { openBrowser, loadRoom, enterVR, pair, controllers, voiceFile, chatText, runModes, check, pixel, sleep, place as placeOn } from './harness.mjs';
+import { noChatLine } from '../../../bridge/agents/service.js';
+import { openBrowser, loadRealRoom, enterVR, pair, controllers, voiceFile, chatText, runModes, check, pixel, sleep, place as placeOn } from './harness.mjs';
 
 const near = (a, b, tol = 1e-4) => Array.isArray(a) && a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= tol);
 
@@ -32,7 +34,8 @@ function countAsks() {
 async function enterRoom({ paired = false, ...options } = {}) {
   const opened = await openBrowser(options);
   const { page } = opened;
-  check('the room reports ready', await loadRoom(page));
+  check('the room reports ready', await loadRealRoom(page));
+  check('this suite runs in the real world', await page.evaluate(() => window.room._test.link.agent === null));
   if (paired) check('the page is paired with the bridge', await pair(page));
   const frame = await enterVR(page);
   return { ...opened, frame, ...controllers(page), chat: () => chatText(page) };
@@ -220,7 +223,7 @@ const modes = {
     await sleep(800);
     const talk = await chat();
     now = await look();
-    check('a typed message is still answered in writing', talk.includes('You: still there?') && talk.includes('bridge: I heard: still there?'), talk);
+    check('a typed message is still answered in writing', talk.includes('You: still there?') && talk.includes('bridge: ' + noChatLine('still there?')), talk);
     check('and nothing is spoken', now.speaking === false && now.orb === 'idle' && now.asks === 0, JSON.stringify(now));
     check('no page errors', errors.length === 0, errors.slice(0, 5).join(' | '));
     return browser;

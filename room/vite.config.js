@@ -30,7 +30,7 @@ function inputProfiles() {
 
 export default defineConfig({
   plugins: [iwsdkDev(), inputProfiles()],
-  server: { host: '0.0.0.0', port: 8081, open: false },
+  server: { host: '0.0.0.0', port: 8081, open: false, fs: { allow: [here, path.resolve(here, '../shared')] } },
   build: {
     outDir: '../web',
     emptyOutDir: true, // web/ holds build output only; everything in it comes from this project

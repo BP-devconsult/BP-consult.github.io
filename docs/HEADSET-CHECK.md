@@ -1,77 +1,87 @@
-# Headset check: stage 2C (talking with hands, tilting windows, voices, Settings)
+# Headset check: stage 3A.1 (real agents, saved rooms, windows)
 
-The things only a real Quest 3 can show. It takes about twenty minutes. When a step fails, note its number and what you saw.
+The things only a real Quest 3 and your PC can show. It takes about fifty minutes, in the order of a normal evening. When a step fails, note its number and what you saw, and go on with the next step if you can.
 
 ## Before you start
 
 - On the computer, in the repo folder: `git pull`. If the computer is a laptop, plug it in.
-- Restart the bridge (files in the `bridge` folder changed). A restarted bridge has forgotten all pairings, so the bridge window shows a new pairing code. With a bridge that was not restarted, the room says "Restart the bridge on the PC to finish the update." and lists no voices.
-- More voices, if you want them: in the `bridge` folder, `npm run voice-setup -- ryan lessac` fetches the voices Ryan and Lessac (63 MB each). Amy is there already. Then run `npm run voice-check` (it downloads nothing): it also tries every extra voice. A good check ends with "Voice works on this computer". Keep the lines it printed.
-- Voice itself is set up once per computer. If it is not set up yet, in the `bridge` folder: `npm install` (it fetches the two speech packages, about 45 MB on Windows and 55 MB on Linux), then `npm run voice-setup` (it fetches the speech models, five files, 224 MB), then `npm run voice-check`. The "Voice" part of [bridge/README.md](../bridge/README.md) has the details.
-- On the Quest: open the room's address in Quest Browser as before, reload the page once, and pair with the new code.
+- The agents need the Agent SDK on the PC, once. In the folder `bridge/agents/sdk`: `npm install --omit=optional --ignore-scripts`. It fetches the Agent SDK and its three helper packages, about 38 MB, which you agreed to on 2026-12-16. It leaves out the 315 MB Windows program, because the room uses the Claude Code that is already on your PC.
+- Claude Code on the PC must be signed in with your Claude plan. If you are not sure, open a terminal and run `claude auth login` once. The room never sees your password or your key.
+- Name the folders the agents may work in: in `bridge/config.json`, the list `folders`, for example `C:\Users\you\projects\notes` (see the "Agents" part of [bridge/README.md](../bridge/README.md)). Name at least two folders for this check. With an empty list no agent can be started.
+- Voice is set up as before. If it is not set up on this computer yet, in the `bridge` folder: `npm install` (it fetches the two speech packages, about 45 MB on Windows and 55 MB on Linux), then `npm run voice-setup` (it fetches the speech models, five files, 224 MB), then `npm run voice-check`. A good check ends with "Voice works on this computer".
+- Make the desktop shortcut once: in the `bridge` folder, `npm run shortcut`. From now on you start the bridge by a double-click on it.
+- On the Quest: open the room's address in Quest Browser as before and reload the page once.
 
 ## What is new since the last check
 
-- B or Y opens the Settings window. It no longer steps through the spaces: you pick a space in Settings.
-- You can talk with your hands: pinch thumb and middle finger and hold. Thumb and index finger still press what you point at.
-- A small ball floats at each wrist while you use your hands. It shows what the talk is doing, and a tap on it opens Settings.
-- Windows turn and tilt with your hand and stay the way you leave them, also after a reload. "Face me" turns the chat back to you.
-- You can pick the orb's voice in Settings.
-- The chat glides when you scroll, and comes to rest on a whole row.
+- The chat answers with a real Claude Code agent that works in a folder you picked. It asks you before it does something, and it stops when you say "stop".
+- Each agent has its own chat window, with a small orb at the left end of its title bar. The big orb shows how the agent you are with is doing: working, needs you, done, trouble or stopped.
+- You can open another folder of your list to an agent from its chat window.
+- Rooms save themselves on the PC. The headset always opens the home room first, and a room comes back as you left it, with every window and every chat.
+- Every window has a title bar: move it, tilt it, make it bigger or smaller by its corner, and minimize it to the dock.
+- A pairing now lasts 30 days, also when the bridge is restarted.
 
 ## The steps
 
-1. **Enter VR.** Press Enter VR. If the page asks for the microphone first, it says "Allow the microphone, then the room opens." Allow it; if VR does not open by itself after that, press Enter VR once more. The dusk space, the orb and the panel show. Four lines by "Room" say how to type, how to move things and what the buttons and your hands do; the third starts with "A or X: hold and talk." Is the text sharp? Look down at the floor and at the lower edge of the panel: the floor must never flash over the panel.
-2. **Type.** Point at "Type a message" under the panel and pull the trigger. The Quest keyboard opens. Type a few words and press the check mark. Your message appears as "You", the bridge answers "I heard: ..." in writing, and the orb says it aloud. Do it twice in a row.
-   - If the keyboard opens but your text does not arrive: leave VR, put `?layers=0` at the end of the room's address, reload, Enter VR and try again. Say which of the two ways worked.
-   - If both ways fail, open `kbtest3.html` at the room's address and run it through once.
-   - If typing failed anywhere, send the file `bridge/kbtest.log` from the computer. It holds counts and timings, never what you typed.
-3. **Move and tilt.** Point at the grey bar under the panel, hold the trigger and move your hand: the panel follows. Now turn your wrist while you hold: the panel turns and tilts with your hand, and it stays that way when you let go. Lean it back like a drawing board. Then press "Face me" at the top of the panel: it glides back and turns its face to you. The orb still moves the same way: point at its ball and hold.
-   - Leave the panel tilted, leave VR, reload the page and Enter VR again. Is the panel where you left it, at the same angle?
-   - Move the panel far off to one side. Press B or Y, then "Bring the chat here": the chat glides in front of you.
-   - Drag the panel behind you, leave VR, and Enter VR again while you look ahead. The chat comes back in front of you by itself, and the panel says "Chat moved". Did anything jump, or land closer than 0.6 m (about two feet)?
-   - Then type once more, as in step 2.
-4. **Talk with a controller.** Hold A or X, wait until the line at the top of the panel says "Listening", say a sentence, and let go. The line says "Thinking", then your words appear as "You", and the orb answers aloud. If the microphone has to start first, the line says "Mic starting" for a moment.
-   - Give A or X a short tap: the panel says "Hold to talk" and how to do it, and no message is sent.
-   - Hold A or X for two seconds and say nothing: the panel says "Did not catch that".
-   - If the panel says "Voice is not ready", it also says why. If voice is not set up on the computer yet, see "Before you start".
-   - If the Quest lets you turn its microphone off (in its quick settings), turn it off, hold A or X and say a sentence. The panel should say that the microphone was muted or is off. Note what it says, then turn the microphone back on.
-5. **Talk with your hands.** Put the controllers down. Pinch thumb and middle finger together and hold: the line says "Listening". Say a sentence and open your fingers: your words appear as "You", and the orb answers. Try it with the other hand too.
-   - Send ten short messages this way. How many were heard right at the first try?
-   - A quick pinch, shorter than a blink, does nothing.
-   - Now use your hands for other things for a minute: point, press with thumb and index finger, move the panel by its bar, make a fist, let your hands rest. The room must never start to listen by itself. Note it if the line says "Listening" when you did not ask for it.
-   - While you talk by hand, put that hand behind your back. After about two seconds the message ends by itself and is sent.
-6. **The wrist bubble.** With your hands in view, a small ball floats just above each wrist. It is grey at rest. Pinch to talk with one hand and watch the ball of the other: it is orange and swells with your voice while the room listens, white while your words are on their way, light blue while the answer is coming, and grey again when the orb speaks.
-   - Tap a ball with the index finger of your other hand: the Settings window opens. Tap again: it closes. Did it ever open when you did not mean to tap it?
-7. **Settings.** Pick up a controller and press B or Y: the Settings window opens in front of you. Press B or Y again: it closes. The "Settings" button at the top of the chat panel does the same.
-   - Space: pick each of the five spaces. The one in use is marked.
-   - Help: press "Help". The card says what the buttons and your hands do, under "With controllers" and "With hands". "Back" returns.
-   - Voice: the window lists the voices that are on the computer. "Play" lets the orb say a sentence in that voice. Press "Use" on the one you like: it then reads "In use", and the next answer is spoken with it. Reload the page: your voice is still the one in use. If only Amy is listed, a line says how to add voices.
-   - Is the window easy to read and to hit, with a controller and with a pinch?
-8. **Scroll.** When the chat has more lines than fit, push the right stick about half way: the text glides slowly. Push it all the way: it glides faster. Let go: it comes to rest on a whole row, never between two. A short flick moves it by one row.
-9. **Smoothness.** Leave VR, put `?fps=1` at the end of the room's address, reload and Enter VR. The panel's title now shows the frame rate and the slowest frame, for example "72 fps, slowest 14 ms". Move the panel, open Settings, talk once and scroll. The first number should stay at 72 or more. Note the lowest number you saw, and anything that stuttered. Afterwards take `?fps=1` out of the address again and reload.
-10. **After a pause.** Take the headset off for half a minute, put it on again, and talk. Does it work? If the panel says "Mic problem", note the sentence that follows it. The room asks for the microphone again at your next press, so talking must work all the same.
-11. **Passthrough.** Leave VR and press Enter passthrough. The panel and the orb sit in your real room, with no sky and no floor. Talk once by hand here too, and open Settings once.
-12. **Leave and come back.** Leave, then Enter VR again. The conversation is still there, the four lines of step 1 are not said a second time, and the panel is where you left it.
+1. **Start the bridge.** Close a bridge that still runs. Double-click the shortcut on the desktop. The bridge starts minimized and nothing asks for admin rights. Its window and its log show the pairing code.
+2. **Pair and see the home room.** Enter VR and pair with the code. The home room opens. The first time it is empty, except for the orb and the chat panel. Is the text sharp? Point at "Type a message" on the chat panel, pull the trigger and type "hello". No agent is there yet, so the panel answers "I heard: hello. No agent chat is picked, so no agent got it. Pick an agent chat window, then say it again there."
+3. **Start an agent.** Press B or Y to open Settings and press "New agent". Point at "Pull the trigger here to type a name." and pull the trigger: the Quest keyboard opens. Type a name, for example Ada, and press the check mark. Only the folders of your config are listed: pick one, keep the model, and press "Start". The agent starts, and its chat window stands in front of you.
+4. **Type to the agent.** Point at "Pull the trigger here to type." on the chat window and pull the trigger: the Quest keyboard opens. Type "what files are in this folder?" and press the check mark. The answer is written into the window as it comes and lists the real files of that folder. The big orb and the small orb on the window's title bar show "working" while the agent works.
+   - If the keyboard opens but your text does not arrive: leave VR, put `?layers=0` at the end of the room's address, reload, Enter VR and try again. If both ways fail, open `kbtest3.html` at the room's address and run it once, and send the file `bridge/kbtest.log`.
+5. **Talk and listen.** Point at the chat window and pull the trigger once, so you are with this agent. Hold A or X, ask "what is this folder for, in three sentences?", and let go. The answer is spoken sentence by sentence. File paths, code and tables are not read out. Ask for something long, and the voice stops after about a minute with "The rest is in the window." Press A or X while it speaks: it is silent at once.
+   - Give A or X a short tap: nothing is sent. Hold it for two seconds and say nothing: no words appear.
+6. **A card that waits.** Ask "make a file named hello.txt that says hi". A card stands on the chat window: "Ada asks for your OK.", with "Allow", "Deny" and "Always allow in this folder". Allow is the bright button. The orb shows "needs you" and a soft chime sounds. Now wait one whole minute and do nothing: the card must still wait. Then press "Allow". The agent goes on and says it made the file.
+7. **A risky card, answered by voice.** Ask "delete hello.txt". The card says "Take a careful look: this can delete things or run a command on your computer." and Deny is the bright button. Say "deny". The agent says it did not do it. If the room did not hear "deny" exactly, your words go to Ada as a message and the card still waits: say "deny" again.
+8. **Always allow.** Ask for a second small file in the same folder. On its card press "Always allow in this folder". Ask for a third file: no card comes this time.
+9. **A question.** Ask "ask me which color to use, with three choices". The card shows the three choices. Point at the second one and pull the trigger. Ask again and press "Answer in your own words", then type an answer.
+10. **Stop.** Ask "count slowly to two hundred". While it counts, say "stop". Within two seconds the chat says "Stopped. Send a message to go on." Ask it to count again, and this time press "Stop" on the chat window. Then send a message and say "stop" at once, before any answer has come: it stops as well.
+11. **Model and permission level.** Say "use Sonnet": the model button reads "Model: Sonnet". Ask "which model are you?". Press "Ask first": it turns to "Edits OK". Press it again: a note asks "No prompts?" and the button says "Press again". Point at the text of the chat and pull the trigger: the button reads "Edits OK" again and nothing changed. Then press it, read the note, and press it again to reach "No prompts" (a second press that follows at once does nothing): the orb wears the red label "No prompts". Press it once more to go back to "Ask first".
+12. **Another folder.** On Ada's chat window press "Folders". Settings opens on the page "Folders for Ada", which lists the folders of your config by name; Ada's own is marked "its own folder". Press another one: the note says that the folder is open to Ada now, and "It works there from your next message." Ask Ada for a small file in that folder: a risky card comes, also after step 8, because "Always allow" covers only Ada's own folder. Deny it. Ask Ada to count slowly to fifty, and while she counts press "Folders" and a third folder if you have one: the page says "The agent is busy right now. Wait until it is done, or stop it, then open the folder again."
+13. **Windows.** Hold the title bar of the chat window: it follows your hand, and it turns and tilts with your wrist. Pull the corner grip to make it bigger and smaller: it keeps its shape. The buttons on the title bar are pictures with no words. Press the button with one light line low in its square: the window goes to the dock under your view; press its tile and it comes back. Press the button with two rings, one inside the other: the window turns back to you. The small orb at the left end of the title bar shows how Ada is doing, as the big orb does.
+14. **Rooms.** Say "new room": the room list opens. Close it and press "Rooms" on the chat panel: it opens by hand as well. Press "New room from here". The room asks for a name. Before you give it, type a word into Ada's chat window: it goes to Ada, not into the name. Wait until Ada has answered that word, then point at "Type a message" on the chat panel, type Launch and press the check mark. Wait for the agent's summary. If the room says that the agent is busy, wait until Ada is done and press "Try again". When the summary is there, the button beside "Take this summary into the new room." reads "Yes" (a press turns it to "No"): keep it at "Yes" and press "Create room". Before you open Launch, ask Ada for something long. Press "Open" on Launch: within five seconds you are there, and the panel says You are in the room "Launch" now. After a minute say "go home": Ada has finished her answer while you were away, and the small orb on her chat window shows that she is done: a green ring with a check mark in its middle. Say "go home" again: the panel says "You are in the home room already." Say "open Launch room": you are in Launch again. Say "go home".
+   - In the room list try "Rename", "Duplicate" and "Archive" on Launch. Press "Delete": it asks "Delete this room?" first. Press "Keep".
+15. **Start fresh.** Say "start fresh". Ada gets a new, empty chat. Point at the chat window and push the right stick up, or press the up arrow at the right edge of the chat: the old chat is still there above it. Then tell Ada: "remember the word lemon".
+16. **Restart the bridge.** Close the bridge's window on the PC, wait ten seconds, and double-click the shortcut again. The room connects again by itself, with no new code. Every window is where you left it, every chat is there, and the agent goes on: ask "which word did I ask you to remember?" and it says lemon.
+17. **Without internet.** You can skip this step. It works only if you can cut the internet without cutting your home network, for example by pulling the cable that runs from your router to the wall. Do not turn off the Wi-Fi of the PC and do not pull its cable: the headset reaches the PC through them. With the internet cut, send Ada a message. Within about a minute the chat says "The PC cannot reach the internet, so the agent cannot answer. Check the connection of the PC, then send your message again." Put the cable back, wait until the internet works again and send the message again: Ada answers.
+18. **Settings.** Press B or Y. Press "Agents". The window says how Claude Code is signed in (your Claude plan, never a secret) and lists the models Opus 5.5, Fable 5.2, Sonnet 5.5 and Haiku 5.5. The rule of step 8 is listed: remove it, then ask for another file and see that a card comes again.
+19. **Smoothness.** Leave VR, put `?fps=1` at the end of the room's address, reload and Enter VR. With the chat windows open, move around for a minute and watch the frame rate in the panel's title: it should stay at 72 or more. Take `?fps=1` out again and reload.
+20. **After a pause.** Take the headset off for half a minute, put it on again, reload the page and Enter VR. The home room opens first, as you left it.
+21. **Forget all devices.** In Settings press "Agents", then "Forget all devices", then "Yes, forget them". The room asks for a new code. Pair once more with the code of the bridge's window. If the room waits for the bridge for a long time, the button reads "Stop waiting": a press tells you how to see whether the devices were forgotten. On the PC, `npm run forget-devices` in the `bridge` folder does the same.
+
+## Check S13: twenty windows
+
+Put `?s13=1` at the end of the room's address and reload, then Enter VR. The page connects to no bridge and opens twenty picture windows with the frame meter. Look around for a minute. It passes when the frame rate stays at 72 or more for the whole minute. Note the lowest number you saw. Take `?s13=1` out again and reload.
+
+## Check S15: the bridge starts only when you start it
+
+Restart the PC. After the restart the bridge must stay off: the room cannot connect. Double-click the shortcut on the desktop. It passes when the bridge starts minimized, nothing asks for admin rights, and the room connects within two minutes.
+
+## Check S24: code from the cloud reaches GitHub from your PC
+
+Once, sign in to GitHub on the PC. The PC session then carries a one-line change on a test branch from the cloud to your PC as one bundle file, applies it and pushes it. It passes when the commit shows on GitHub within five minutes and the files match. You only sign in; the rest runs without you.
 
 ## What to send back
 
 - The numbers of the steps that failed, with a sentence each.
-- From step 3: whether the panel kept its place and its angle after the reload, and whether anything jumped or came too close.
-- From step 4: what the panel said with the microphone turned off.
-- From step 5: how many of the ten messages by hand were heard at the first try, and whether the room ever listened when you had not asked.
-- From step 6: whether a tap on the ball opened Settings every time, and whether it ever opened by itself.
-- From step 7: which voice you chose, and whether the window was easy to read and to hit.
-- From step 9: the lowest frame rate you saw, and the lines of `bridge/kbtest.log` that hold `frames:` (they hold numbers only).
-- The lines that `npm run voice-check` printed, if it was run.
+- From step 4: whether the answer was written piece by piece, and whether the list of files was right.
+- From step 5: whether anything was read out that should not be, and how quickly the voice stopped when you pressed A or X. Also how many of your spoken messages were heard at the first try, and the lines `npm run voice-check` printed, if it was run.
+- From step 6: whether the card ever went away or was answered while you waited.
+- From step 10: how many seconds the stop took, by voice and by the button.
+- From step 14: how long the switch to Launch took.
+- From step 16: whether any window, chat or pairing was lost.
+- From step 17, if you did it: how long it took until the chat said that the PC cannot reach the internet.
+- From step 19: the lowest frame rate you saw.
+- From the three checks: passed or failed, with the lowest frame rate of S13.
 - If typing failed anywhere, also `bridge/kbtest.log`.
 
 ## Switches at the end of the address
 
 Take a switch out of the address again when you are done with it, and reload.
 
-- `?fps=1`: the panel's title shows the frame rate and the slowest frame in place of "Claude room", and the room leaves a line about its frames in `bridge/kbtest.log` every ten seconds and when you leave.
-- `?layers=0`: the room asks the browser for a session without the "layers" feature. Meta's SDK always offers that feature, and the first room, where typing was proven, never did. This switch is the way back if the two do not get along.
-- `?sharp=0`: the room is drawn as in the first headset check: three.js's own render scale (1) and foveation (1, its maximum). Without it the room draws with no foveation at a render scale of 1.5, for sharper text.
-- `?scale=1.3`: another render scale, from 1 to 2, with no foveation. For trying a scale on the headset without a new build; if the room stutters at 1.5, try a lower one.
+- `?fps=1`: the panel's title shows the frame rate and the slowest frame, and the room leaves a line about its frames in `bridge/kbtest.log` every ten seconds and when you leave.
+- `?s13=1`: the page for check S13: twenty picture windows and the frame meter, with no bridge.
+- `?agent=fake`: the room talks to a stand-in agent that follows a script and uses no plan. Its rooms are kept apart from your own. Type "help" to it to see what it can show.
+- `?layers=0`: the room asks the browser for a session without the "layers" feature. This switch is the way back if typing with the Quest keyboard stops working.
+- `?sharp=0`: the room is drawn as in the first headset check, with three.js's own render scale and foveation.
+- `?scale=1.3`: another render scale, from 1 to 2, with no foveation.
 - `?kb=<address>`: only for a page opened from localhost, which is how the emulator tests run. It takes the keyboard's helper frame from that address instead of GitHub Pages.

@@ -14,6 +14,13 @@
 //           fingertip that stays at 5 cm, or a hand out of view, taps nothing
 import { bubblePlace } from '../../src/hands/bubble.js';
 import { openBrowser, loadRoom, enterVR, pair, voiceFile, chatText, runModes, check, sleep, STAND_IN_ENGINE } from './harness.mjs';
+import { noChatLine } from '../../../bridge/agents/service.js';
+
+/** Waits until the conversation (see chatText: a long text is one line there) holds `text`. */
+async function untilChat(page, text, timeout = 3000) {
+  for (const end = Date.now() + timeout; Date.now() < end; await sleep(100)) if ((await chatText(page)).includes(text)) return true;
+  return false;
+}
 
 const POSES = ['default', 'pinch', 'point', 'open', 'flat', 'fist', 'thumbs-up', 'finger-gun', 'peace', 'three', 'four', 'ok', 'rock', 'call',
   'pinch-ring', 'pinch-pinky', 'tripod', 'key-pinch', 'microgesture', 'grip', 'claw', 'hook', 'cup'];
@@ -95,7 +102,7 @@ async function talkOnce(page, side, label, lineNo) {
   const mine = (await youLines(page))[lineNo - 1] || '';
   const facts = mine.match(/^You: heard ([\d.]+) s at (\d+) Hz, level ([\d.]+)$/);
   check(label + ': what the bridge heard shows as yours, at least 1.2 s of it', !!facts && Number(facts[1]) >= 1.2, mine);
-  check(label + ': the bridge answers it', await until(page, (line) => window.room.chat.entries.some((e) => e.author === 'bridge' && e.text === 'I heard: ' + line), 6000, mine.slice('You: '.length)), await chatText(page));
+  check(label + ': the bridge answers it', await untilChat(page, 'bridge: ' + noChatLine(mine.slice('You: '.length)), 6000), await chatText(page));
 }
 
 const modes = {

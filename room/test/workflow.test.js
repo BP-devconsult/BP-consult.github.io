@@ -243,3 +243,9 @@ for (const [what, change] of [
     assert.equal(hub.main.read('web/index.html'), 'old room');
   });
 }
+
+test('a change of shared/ builds the room too', () => {
+  const paths = workflow.on.push.paths;
+  assert.ok(paths.includes('room/**'));
+  assert.ok(paths.includes('shared/**'));
+});

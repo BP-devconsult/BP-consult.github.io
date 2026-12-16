@@ -110,13 +110,16 @@ Agent tools:
 - Each VR agent is a Claude Code session run by the bridge through the Claude Agent SDK, signed in with your Claude plan.
 - Each agent has its own permission level, set by voice or on the settings panel, and changeable any time.
 - Approval requests appear in the room; approve or deny by pinch, button or voice.
-- Switching an agent to "no prompts" needs a deliberate confirmation: a spoken "yes, I'm sure" plus a button hold, as a guard against a stray phrase.
+- Switching an agent to "No prompts" takes two presses on its level button, and only from the headset; while it is on, the orb wears a red "No prompts" label (built in 3A.1).
+
+How the agents, their cards and the rooms were built in stage 3A.1, and what was decided along the way, is in [DESIGN-3A1.md](DESIGN-3A1.md).
 
 ## Sessions and memory
 
 - Resume an existing session: same conversation and the same things in the room, restored where you left them.
 - Start a new session: fresh.
 - The room layout (panels, positions, space) is saved per session on the bridge.
+- Since 3A.1 each room is kept by the bridge in the data folder on the PC (not in the checkout): its windows, its agents and their chats. The headset always opens the home room first.
 - In passthrough, panels pinned to the real room are restored with Meta's persistent anchors, so they come back on the same wall or desk.
 
 ## Meta platform features
@@ -204,4 +207,4 @@ docs/                 this design, and HEADSET-CHECK.md: what to try on the Ques
 
 Each phase ends with a short checklist for Bobby to run on the Quest 3, since it can't be tested in a real headset from the build side. Page logic is tested on desktop with the Immersive Web Emulator and headless Chromium.
 
-**Where it stands (2026-12-15).** Phase 1 is done. Phase 2 is built in three parts. 2A, the room rebuilt on IWSDK: the five spaces and passthrough, the orb, a scrolling chat panel with typed chat through the Quest keyboard, controllers and hands (point and pull the trigger or pinch), a grab bar for the panel, the bridge link. 2B, the voice loop: hold A or X and talk, your words appear in the chat, and the orb answers aloud from where it floats; the real speech engine runs on the bridge computer, and its download was agreed on 2026-12-08. Both passed their headset check on 2026-12-09, with a round of fixes after it. 2C is built and waits for its headset check: talking with a pinch of thumb and middle finger, a ball at each wrist, windows that tilt and keep their place, a voice picker, smooth scrolling and a Settings window on B or Y. Always listening and barge-in are no longer part of 2C: they come with a later stage.
+**Where it stands (2026-12-16).** Phase 1 is done. Phase 2 is built in three parts. 2A, the room rebuilt on IWSDK: the five spaces and passthrough, the orb, a scrolling chat panel with typed chat through the Quest keyboard, controllers and hands (point and pull the trigger or pinch), a grab bar for the panel, the bridge link. 2B, the voice loop: hold A or X and talk, your words appear in the chat, and the orb answers aloud from where it floats; the real speech engine runs on the bridge computer, and its download was agreed on 2026-12-08. Both passed their headset check on 2026-12-09, with a round of fixes after it. 2C is built and waits for its headset check: talking with a pinch of thumb and middle finger, a ball at each wrist, windows that tilt and keep their place, a voice picker, smooth scrolling and a Settings window on B or Y. Always listening and barge-in are no longer part of 2C: they come with a later stage. 3A.1 is built and waits for its headset check: real Claude Code agents that ask before they act and stop when told, rooms that save themselves and open again as they were, and windows with a title bar that can be moved, resized, tilted and minimized.

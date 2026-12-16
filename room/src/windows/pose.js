@@ -159,3 +159,40 @@ export function easePose(from, to, t, out = { position: [0, 0, 0], yaw: 0, pitch
   out.pitch = from.pitch + (to.pitch - from.pitch) * k;
   return out;
 }
+
+/**
+ * The turn of a window that is turned by `yaw` about the up axis and then tilted by `pitch`, with no roll.
+ * It is the quaternion three.js makes for `rotation.set(pitch, yaw, 0)` with the order 'YXZ'.
+ * @param {number} yaw the turn about the up axis, in radians
+ * @param {number} pitch the tilt about X, in radians
+ * @param {number[]} [out] where the answer goes [x, y, z, w]
+ * @returns {number[]} out
+ */
+export function rotOf(yaw, pitch, out = [0, 0, 0, 1]) {
+  const cy = Math.cos(yaw / 2), sy = Math.sin(yaw / 2);
+  const cp = Math.cos(pitch / 2), sp = Math.sin(pitch / 2);
+  // The "+ 0" turns a minus zero into a plain zero.
+  out[0] = sp * cy + 0;
+  out[1] = cp * sy + 0;
+  out[2] = -sp * sy + 0;
+  out[3] = cp * cy + 0;
+  return out;
+}
+
+/**
+ * The way back from a turn to its two angles. A roll in the turn is dropped. The turn is read from the bar's own
+ * right-hand axis, which a tilt does not move, and the tilt is the whole angle about that axis (up to 180 degrees),
+ * so a window tipped past upright keeps the way it faced.
+ * @param {number[]} rot the turn [x, y, z, w], one long
+ * @param {{ yaw: number, pitch: number }} [out] where the answer goes
+ * @returns {{ yaw: number, pitch: number }} out
+ */
+export function anglesOf(rot, out = { yaw: 0, pitch: 0 }) {
+  const x = rot[0], y = rot[1], z = rot[2], w = rot[3];
+  const yaw = Math.atan2(2 * (w * y - x * z), 1 - 2 * (y * y + z * z));
+  const normalX = 2 * (x * z + w * y);
+  const normalZ = 1 - 2 * (x * x + y * y);
+  out.yaw = yaw;
+  out.pitch = Math.atan2(2 * (w * x - y * z), normalX * Math.sin(yaw) + normalZ * Math.cos(yaw));
+  return out;
+}

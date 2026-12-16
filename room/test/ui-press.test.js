@@ -1,7 +1,7 @@
 // A button on a panel: a press is "went down on it and came up on it", however long it was held.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { onPress } from '../src/ui/press.js';
+import { afterAnyPress, onPress } from '../src/ui/press.js';
 
 /** An element as a panel hands it over: it keeps its listeners, and `fire` sends an event to them. */
 function element() {
@@ -82,4 +82,28 @@ test('the function it answers takes every listener off again', () => {
   assert.equal(button.count(), 0);
   button.fire('pointerup');
   assert.equal(presses.length, 0);
+});
+
+test('afterAnyPress runs after the callback of every press, also when the callback throws, and can be taken off', () => {
+  const order = [];
+  const one = element();
+  const two = element();
+  onPress(one, () => order.push('one'));
+  onPress(two, () => { order.push('two'); throw new Error('a button broke'); });
+  const off = afterAnyPress(() => order.push('after'));
+  one.fire('pointerdown');
+  assert.deepEqual(order, [], 'nothing on a pointer that only went down');
+  one.fire('pointerup');
+  assert.deepEqual(order, ['one', 'after']);
+  two.fire('pointerdown');
+  assert.throws(() => two.fire('pointerup'), /a button broke/);
+  assert.deepEqual(order, ['one', 'after', 'two', 'after']);
+  one.fire('pointerdown');
+  one.fire('pointerleave');
+  one.fire('pointerup');
+  assert.deepEqual(order, ['one', 'after', 'two', 'after'], 'a release that is no press runs nothing');
+  off();
+  one.fire('pointerdown');
+  one.fire('pointerup');
+  assert.deepEqual(order, ['one', 'after', 'two', 'after', 'one']);
 });

@@ -1,7 +1,10 @@
 // How an orb looks at one moment: the size of its ball, the size of its glow, and how fast the ball turns.
 // The orb breathes slowly, grows with sound (0 = silent, 1 = loud), swells a little while it listens, and while it
 // thinks its ball turns four times as fast and its glow breathes on its own.
+// The agent's state adds a ring, an icon, words and a label around the ball (agentLook); the talk look above stays as it is.
 // No SDK import here, so this file can be unit-tested with plain Node.
+
+import { labelOf, lookOf, ringAt } from './agents/state-look.js';
 
 /** How fast the ball turns, in radians a second. */
 const TURN = 0.3;
@@ -25,5 +28,27 @@ export function orbLook(state, level, time, out) {
   out.size = size;
   out.glow = thinking ? size * (1 + GLOW_SWING * Math.sin(time * GLOW_SPEED)) : size;
   out.turn = thinking ? THINKING_TURN : TURN;
+  return out;
+}
+
+const NO_PROMPTS = labelOf('none');
+
+/**
+ * How the orb shows an agent's state: the ring (color, turn, size and glow at a time), the small icon, the words and the red label.
+ * @param {unknown} state one of the six agent states; anything else looks idle
+ * @param {unknown} permission the agent's permission level; only 'none' wears the label
+ * @param {number} time seconds since the room started
+ * @param {{ring?: string, turn?: number, scale?: number, glow?: number, icon?: string, words?: string, label?: string, labelColor?: string}} out filled and handed back
+ * @returns {{ring: string, turn: number, scale: number, glow: number, icon: string, words: string, label: string, labelColor: string}}
+ */
+export function agentLook(state, permission, time, out) {
+  const look = lookOf(state);
+  ringAt(look.motion, time, out);
+  out.ring = look.ring;
+  out.icon = look.icon;
+  out.words = look.words;
+  const label = permission === 'none' ? NO_PROMPTS : null;
+  out.label = label ? label.text : '';
+  out.labelColor = label ? label.color : '';
   return out;
 }

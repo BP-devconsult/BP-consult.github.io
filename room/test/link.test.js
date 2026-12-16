@@ -3,6 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createLink, TOKEN_KEY } from '../src/link.js';
 
+const OLDER = 'Update the bridge | The bridge on the PC is older than this room. Restart the bridge on the PC to finish the update. Until then the chat and the voice still work, but rooms are not saved.';
+
 /** What a browser hands over for sound when nobody asked for ArrayBuffer. */
 class FakeBlob {}
 
@@ -93,14 +95,14 @@ test('with a stored token it says hello with the token', () => {
   w.link.connect();
   assert.deepEqual(w.last().sent, [], 'nothing before the socket is open');
   w.last().open();
-  assert.deepEqual(w.last().sent, [{ type: 'hello', token: 'tok-1' }]);
+  assert.deepEqual(w.last().sent, [{ type: 'hello', protocol: 2, token: 'tok-1' }]);
 });
 
 test('with a pairing code it sends the code, also when a token is stored', () => {
   const w = setup({ token: 'old' });
   w.link.connect('ABCD2345');
   w.last().open();
-  assert.deepEqual(w.last().sent, [{ type: 'pair', code: 'ABCD2345' }]);
+  assert.deepEqual(w.last().sent, [{ type: 'pair', protocol: 2, code: 'ABCD2345', device: { kind: 'headset', name: 'Headset' } }]);
 });
 
 test('with neither it asks for the code, hangs up and does not retry', () => {
@@ -195,7 +197,7 @@ test('show_text is a notice in the room, set_environment changes the space', () 
   const w = connected();
   w.last().message({ type: 'show_text', title: 'Connected', body: 'The bridge is connected.' });
   w.last().message({ type: 'set_environment', name: 'ocean' });
-  assert.deepEqual(w.calls.notice, ['Connected | The bridge is connected.']);
+  assert.deepEqual(w.calls.notice, [OLDER, 'Connected | The bridge is connected.']);
   assert.deepEqual(w.calls.env, ['ocean']);
 });
 
@@ -207,14 +209,14 @@ test('messages that are not JSON, not objects or of an unknown type are ignored'
   w.last().message({ type: 'something new', text: 'x' });
   w.last().message({ text: 'no type' });
   assert.deepEqual(w.calls.say, []);
-  assert.deepEqual(w.calls.notice, []);
+  assert.deepEqual(w.calls.notice, [OLDER]);
   assert.equal(w.link.sendChat('still works'), true);
 });
 
 test('sendChat on an open socket sends the chat, logs it and returns true', () => {
   const w = connected();
   assert.equal(w.link.sendChat('hello bridge'), true);
-  assert.deepEqual(w.last().sent, [{ type: 'hello', token: 'tok-1' }, { type: 'chat', text: 'hello bridge' }]);
+  assert.deepEqual(w.last().sent, [{ type: 'hello', protocol: 2, token: 'tok-1' }, { type: 'chat', text: 'hello bridge' }]);
   assert.deepEqual(w.calls.log, ['You: hello bridge']);
 });
 
@@ -244,7 +246,7 @@ test('pairing while connected: the old socket is hung up and its end does not st
   old.message({ type: 'say', text: 'late' });
   assert.deepEqual(w.calls.say, [], 'and its late messages are ignored');
   w.last().open();
-  assert.deepEqual(w.last().sent, [{ type: 'pair', code: 'ABCD2345' }]);
+  assert.deepEqual(w.last().sent, [{ type: 'pair', protocol: 2, code: 'ABCD2345', device: { kind: 'headset', name: 'Headset' } }]);
 });
 
 test('a retry that a new connect overtook opens nothing', () => {
@@ -276,10 +278,10 @@ test('a code is trimmed and an empty one counts as none', () => {
   const w = setup({ token: 'tok-1' });
   w.link.connect('  abcd2345 ');
   w.last().open();
-  assert.deepEqual(w.last().sent, [{ type: 'pair', code: 'abcd2345' }]);
+  assert.deepEqual(w.last().sent, [{ type: 'pair', protocol: 2, code: 'abcd2345', device: { kind: 'headset', name: 'Headset' } }]);
   w.link.connect('   ');
   w.last().open();
-  assert.deepEqual(w.last().sent, [{ type: 'hello', token: 'tok-1' }]);
+  assert.deepEqual(w.last().sent, [{ type: 'hello', protocol: 2, token: 'tok-1' }]);
 });
 
 test('storage that refuses (private mode) does not break the link', () => {
@@ -392,7 +394,7 @@ test('nothing is sent before the bridge said ready', () => {
   assert.equal(all(), false, 'still connecting');
   w.last().open();
   assert.equal(all(), false, 'open, but the bridge has not said ready');
-  assert.deepEqual(w.last().sent, [{ type: 'hello', token: 'tok-1' }]);
+  assert.deepEqual(w.last().sent, [{ type: 'hello', protocol: 2, token: 'tok-1' }]);
   w.last().message({ type: 'ready' });
   assert.equal(w.link.talkStart(2, 48000), true);
   assert.equal(w.link.voicesList(), true);

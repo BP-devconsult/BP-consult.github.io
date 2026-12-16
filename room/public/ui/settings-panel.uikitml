@@ -1,6 +1,8 @@
 <!--
   The room's Settings window. Sizes are centimetres. It is 62 wide and 60 high whatever it shows: the main page holds
-  its worst case whole (four voice rows and no note, the space part, and the bring button). Hidden at the start; settings-system.js shows it.
+  its worst case whole (four voice rows and no note, the space part, and the bring button); the Agents page holds its own
+  worst case whole (two lines of sign-in, one of models, three rules of two lines each, a note, Refresh and the confirm note);
+  the Folders page holds its worst case whole (a title, four slots with long names, a note of two lines). Hidden at the start; settings-system.js shows it.
   Every element whose text the room sets needs some text here (the dots), or it gets no text to draw with.
   A button lights up under a ray through its :hover rule.
 -->
@@ -134,11 +136,47 @@
     line-height: 1.4;
     flex-shrink: 0;
   }
+
+  .tight {
+    gap: 1;
+  }
+
+  .name-box {
+    flex-direction: row;
+    align-items: center;
+    height: 5;
+    padding-left: 1.5;
+    padding-right: 1.5;
+    flex-shrink: 0;
+    border-radius: 1.5;
+    border-width: 0.2;
+    border-color: #4a4c53;
+    background-color: #1b1d22;
+  }
+
+  .pick {
+    flex-grow: 1;
+    flex-basis: 0;
+    min-height: 4.5;
+    max-height: 4.5;
+    overflow: hidden;
+  }
+
+  .rule-text {
+    flex-grow: 1;
+    flex-shrink: 1;
+  }
 </style>
 <div class="panel">
   <div class="header">
     <span id="st-title" class="title">Settings</span>
     <div class="buttons">
+      <div id="st-start" class="btn">
+        <span id="st-start-text" class="btn-text">New agent</span>
+      </div>
+      <div id="st-agents" class="btn">
+        <span id="st-agents-text" class="btn-text">Agents</span>
+      </div>
       <div id="st-help" class="btn">
         <span id="st-help-text" class="btn-text">Help</span>
       </div>
@@ -231,5 +269,110 @@
         <span id="help-2-3" class="line">.</span>
         <span id="help-2-4" class="line">.</span>
         <span id="help-2-5" class="line">.</span>
+  </div>
+  <div id="st-start-page" class="page tight">
+    <span id="st-start-title" class="part-title">Start an agent</span>
+    <div id="st-start-name" class="name-box">
+      <span id="st-start-name-text" class="line">.</span>
+    </div>
+    <span id="st-folder-title" class="part-title">Folder</span>
+    <div class="row">
+      <div id="st-folder-1" class="btn pick">
+        <span id="st-folder-text-1" class="btn-text">.</span>
+      </div>
+      <div id="st-folder-2" class="btn pick">
+        <span id="st-folder-text-2" class="btn-text">.</span>
+      </div>
+    </div>
+    <div class="row">
+      <div id="st-folder-3" class="btn pick">
+        <span id="st-folder-text-3" class="btn-text">.</span>
+      </div>
+      <div id="st-folder-4" class="btn pick">
+        <span id="st-folder-text-4" class="btn-text">.</span>
+      </div>
+    </div>
+    <span id="st-model-title" class="part-title">Model</span>
+    <div class="row">
+      <div id="st-model-1" class="btn pick">
+        <span id="st-model-text-1" class="btn-text">.</span>
+      </div>
+      <div id="st-model-2" class="btn pick">
+        <span id="st-model-text-2" class="btn-text">.</span>
+      </div>
+    </div>
+    <div class="row">
+      <div id="st-model-3" class="btn pick">
+        <span id="st-model-text-3" class="btn-text">.</span>
+      </div>
+      <div id="st-model-4" class="btn pick">
+        <span id="st-model-text-4" class="btn-text">.</span>
+      </div>
+    </div>
+    <div id="st-start-go" class="btn">
+      <span id="st-start-go-text" class="btn-text">Start</span>
+    </div>
+    <span id="st-start-note" class="note">.</span>
+  </div>
+  <div id="st-open-page" class="page tight">
+    <span id="st-open-title" class="part-title">.</span>
+    <div class="row">
+      <div id="st-open-1" class="btn pick">
+        <span id="st-open-text-1" class="btn-text">.</span>
+      </div>
+      <div id="st-open-2" class="btn pick">
+        <span id="st-open-text-2" class="btn-text">.</span>
+      </div>
+    </div>
+    <div class="row">
+      <div id="st-open-3" class="btn pick">
+        <span id="st-open-text-3" class="btn-text">.</span>
+      </div>
+      <div id="st-open-4" class="btn pick">
+        <span id="st-open-text-4" class="btn-text">.</span>
+      </div>
+    </div>
+    <span id="st-open-note" class="note">.</span>
+  </div>
+  <div id="st-agents-page" class="page tight">
+    <span id="st-signin-title" class="part-title">Sign-in</span>
+    <span id="st-signin" class="note">.</span>
+    <span id="st-models-title" class="part-title">Models</span>
+    <span id="st-models" class="note">.</span>
+    <span id="st-rules-title" class="part-title">Always allowed</span>
+    <div id="st-rule-1" class="row">
+      <span id="st-rule-text-1" class="line rule-text">.</span>
+      <div id="st-rule-remove-1" class="btn">
+        <span id="st-rule-remove-text-1" class="btn-text">Remove</span>
+      </div>
+    </div>
+    <div id="st-rule-2" class="row">
+      <span id="st-rule-text-2" class="line rule-text">.</span>
+      <div id="st-rule-remove-2" class="btn">
+        <span id="st-rule-remove-text-2" class="btn-text">Remove</span>
+      </div>
+    </div>
+    <div id="st-rule-3" class="row">
+      <span id="st-rule-text-3" class="line rule-text">.</span>
+      <div id="st-rule-remove-3" class="btn">
+        <span id="st-rule-remove-text-3" class="btn-text">Remove</span>
+      </div>
+    </div>
+    <span id="st-rules-note" class="note">.</span>
+    <div id="st-refresh" class="btn">
+      <span id="st-refresh-text" class="btn-text">Refresh</span>
+    </div>
+    <span id="st-forget-note" class="note">.</span>
+    <div class="row">
+      <div id="st-forget" class="btn">
+        <span id="st-forget-text" class="btn-text">Forget all devices</span>
+      </div>
+      <div id="st-forget-yes" class="btn">
+        <span id="st-forget-yes-text" class="btn-text">Yes, forget them</span>
+      </div>
+      <div id="st-forget-keep" class="btn">
+        <span id="st-forget-keep-text" class="btn-text">Keep them</span>
+      </div>
+    </div>
   </div>
 </div>

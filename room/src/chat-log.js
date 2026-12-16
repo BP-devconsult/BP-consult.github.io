@@ -49,6 +49,19 @@ export function createChatLog({ max = 200, wrap = 0, measure } = {}) {
   let offset = 0; // how many entries the window is moved back from the newest (a part of an entry while the chat glides)
   // kind: 'lines' = other lines are to be drawn, 'shift' = the same lines only moved
   const changed = (kind) => { for (const fn of [...listeners]) fn(kind); };
+  // The lines of the last `replace`, by author and text: a row that comes again unchanged is not wrapped again. The width
+  // and the measure are fixed for the life of the log, so author and text are all that decide a row's lines. Only the rows
+  // of the last call are held, so this never outgrows the chat.
+  let linesBefore = new Map();
+  const textOf = (text) => (text == null ? '' : String(text));
+  const linesOf = (whole) => (wrap > 0 ? splitText(whole, wrap, measure) : [whole]);
+  // The entries made of a text's lines (one per line when it is long), the followers marked `cont: true`.
+  const entriesOf = (author, lines) => lines.map((line, i) => {
+    const entry = { n: ++count, author, text: line };
+    if (i > 0) entry.cont = true;
+    return entry;
+  });
+  const wrapped = (author, text) => entriesOf(String(author), linesOf(textOf(text)));
 
   return {
     entries,
@@ -56,17 +69,43 @@ export function createChatLog({ max = 200, wrap = 0, measure } = {}) {
 
     /** Appends a text (as one entry, or one per line when it is long) and jumps back to the newest. Returns its first entry. */
     add(author, text) {
-      const whole = text == null ? '' : String(text);
-      const made = (wrap > 0 ? splitText(whole, wrap, measure) : [whole]).map((line, i) => {
-        const entry = { n: ++count, author: String(author), text: line };
-        if (i > 0) entry.cont = true;
-        return entry;
-      });
+      const made = wrapped(author, text);
       entries.push(...made);
       if (entries.length > max) entries.splice(0, entries.length - max);
       offset = 0;
       changed('lines');
       return made[0];
+    },
+
+    /**
+     * Puts a whole conversation in place of the entries (numbered anew from 1, the last `max` kept) and keeps the
+     * offset, held between 0 and the last entry. Returns false and tells nothing when the entries come out the same.
+     * A row that was in the last call with the same author and text keeps its lines and is not wrapped again.
+     */
+    replace(rows) {
+      const before = entries.map((e) => `${e.author}\u0000${e.text}\u0000${e.cont ? 1 : 0}`);
+      count = 0;
+      const held = new Map();
+      const made = [];
+      for (const row of rows) {
+        const author = String(row.author);
+        const whole = textOf(row.text);
+        const key = `${author}\u0000${whole}`;
+        let lines = held.get(key) ?? linesBefore.get(key);
+        if (lines === undefined) lines = linesOf(whole);
+        held.set(key, lines);
+        for (const entry of entriesOf(author, lines)) made.push(entry);
+      }
+      linesBefore = held;
+      if (made.length > max) made.splice(0, made.length - max);
+      const after = made.map((e) => `${e.author}\u0000${e.text}\u0000${e.cont ? 1 : 0}`);
+      const same = before.length === after.length && before.every((k, i) => k === after[i]);
+      entries.length = 0;
+      entries.push(...made);
+      offset = Math.min(offset, Math.max(0, entries.length - 1));
+      if (same) return false;
+      changed('lines');
+      return true;
     },
 
     /** The `rows` entries in the window, oldest first, counted from the whole row at or under the offset. */

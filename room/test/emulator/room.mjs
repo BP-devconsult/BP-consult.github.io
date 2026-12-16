@@ -1,9 +1,11 @@
 // Emulator tests for the built room. Build first (npm run build), then:
 //   node test/emulator/room.mjs [mode ...]      (no mode: all of them)
+// This suite loads the real world (loadRealRoom): it starts no agent and checks the room's own first words.
 // Modes:
 //   load     the built page loads from the bridge with no errors and reports that it is ready
 //   spaces   changing the space changes the sky that is drawn
 //   orb      the orb is in its place and grows with the level it is given or with a source it follows
+//   agentorb the orb shows each of the six agent states by its ring color, motion and icon, the words under it, the red label for No prompts, and a chime that never plays while the person talks
 //   floor    the floor is drawn in the colour of the space and can be switched off
 //   panel    the chat panel shows what is said, the status and the message bar, and knows when a ray is on the bar
 //   enter    three quick presses of Enter VR start one session, and the panel then tells once how the room is
@@ -19,24 +21,26 @@
 //            line about the frames when the session ends; without the switch the title stays and no line comes
 //   link     pairing with the bridge's code, a chat there and back, the stored token after a reload, and a bridge
 //            that goes away and comes back (this run must have started the bridge: its output shows the code)
-import { startBridge, stopBridge, pairingCode, openBrowser, loadRoom, keyboardFrame, chatText, runModes, check, pixel, brightest, sleep, kbLogLength, kbLogSince } from './harness.mjs';
+import { startBridge, stopBridge, pairingCode, openBrowser, loadRealRoom, keyboardFrame, chatText, runModes, check, pixel, brightest, sleep, kbLogLength, kbLogSince } from './harness.mjs';
 import { HOW_TO as HOW_TO_LINES } from '../../src/controls-list.js';
 import { domeFor } from '../../src/spaces.js';
+import { AGENT_STATES, STATE_LOOK } from '../../src/agents/state-look.js';
 
 const near = (a, b, tol = 1e-4) => Array.isArray(a) && a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= tol);
 
 const modes = {
   async load() {
     const { browser, page, errors } = await openBrowser();
-    const ready = await loadRoom(page);
+    const ready = await loadRealRoom(page);
     check('the room reports ready', ready);
+    check('this suite runs in the real world', await page.evaluate(() => window.room._test.link.agent === null));
     check('no page errors', errors.length === 0, errors.slice(0, 5).join(' | '));
     return browser;
   },
 
   async spaces() {
     const { browser, page, errors } = await openBrowser();
-    check('the room reports ready', await loadRoom(page));
+    check('the room reports ready', await loadRealRoom(page));
     check('the room starts in the dusk space', (await page.evaluate(() => window.room.space)) === 'dusk');
     const set = await page.evaluate(() => window.room.setEnvironment('ocean'));
     check('setEnvironment("ocean") says yes', set === true, String(set));
@@ -61,7 +65,7 @@ const modes = {
 
   async orb() {
     const { browser, page, errors } = await openBrowser();
-    check('the room reports ready', await loadRoom(page));
+    check('the room reports ready', await loadRealRoom(page));
     const orb = () => page.evaluate(() => {
       const o = window.room._test.orb.core();
       if (!o) return null;
@@ -97,9 +101,58 @@ const modes = {
     return browser;
   },
 
+  async agentorb() {
+    const { browser, page, errors } = await openBrowser();
+    check('the room reports ready', await loadRealRoom(page));
+    const look = () => page.evaluate(() => window.room._test.orb.agentLookNow());
+    const show = (state, permission = 'ask') => page.evaluate((s, p) => window.room._test.orb.showAgent('ss_aaaaaaaaaa', s, p), state, permission);
+    await sleep(300);
+    check('before any agent the orb shows no ring', (await look()).shown === false);
+    for (const state of AGENT_STATES) {
+      await show(state);
+      await sleep(200);
+      const a = await look();
+      const want = STATE_LOOK[state];
+      check(`${state}: ring, icon and words`, a.shown && a.ring === want.ring && a.icon === (want.icon === 'none' ? '' : want.icon) && a.words === want.words, JSON.stringify(a));
+      const b = await (async () => { await sleep(300); return look(); })();
+      if (state === 'working') check('working: the ring turns', a.turn !== b.turn, `${a.turn} ${b.turn}`);
+      else if (state === 'blocked') {
+        const scales = new Set();
+        for (let i = 0; i < 12; i++) { scales.add(Math.round((await look()).scale * 100)); await sleep(50); }
+        check('blocked: the ring pulses', Math.max(...scales) - Math.min(...scales) >= 1, [...scales].join(','));
+      } else check(`${state}: the ring stands still`, a.turn === 0 && a.scale === 1 && b.turn === 0 && b.scale === 1, JSON.stringify([a, b]));
+    }
+    check('showing never chimes', (await page.evaluate(() => window.room._test.orb.chimed)).length === 0);
+    await show('idle', 'none');
+    await sleep(200);
+    check('No prompts wears the red label', (await look()).label === 'No prompts');
+    await show('idle', 'ask');
+    await sleep(200);
+    check('the label goes with the level', (await look()).label === '');
+    const chime = (name) => page.evaluate((n) => window.room._test.orb.chime(n), name);
+    check('a chime plays', (await chime('blocked')) === 'played');
+    check('a second chime at once is busy', (await chime('done')) === 'busy');
+    await sleep(700);
+    await page.evaluate(() => { const o = window.room._test.orb; o._savedSource = o.stateSource; o.stateSource = () => 'listening'; });
+    check('no chime while the person talks', (await chime('trouble')) === 'talking');
+    await page.evaluate(() => { const o = window.room._test.orb; o.stateSource = o._savedSource; });
+    check('after the talk the chime plays', (await chime('trouble')) === 'played');
+    check('what played is noted', JSON.stringify(await page.evaluate(() => window.room._test.orb.chimed)) === '["blocked","trouble"]');
+    await show('working');
+    await page.evaluate(() => { window.room._test.orb.level = 1; });
+    await sleep(500);
+    const loud = await page.evaluate(() => { const c = window.room._test.orb.core(); return c ? c.scale.x : 0; });
+    check('the talk look stays on top', loud > 1.5, String(loud));
+    await page.evaluate(() => { window.room._test.orb.level = 0; window.room._test.orb.showAgent(null, 'idle', 'ask'); });
+    await sleep(200);
+    check('no session hides the parts', (await look()).shown === false);
+    check('no page errors', errors.length === 0, errors.slice(0, 5).join(' | '));
+    return browser;
+  },
+
   async floor() {
     const { browser, page, errors } = await openBrowser();
-    check('the room reports ready', await loadRoom(page));
+    check('the room reports ready', await loadRealRoom(page));
     await sleep(500);
     // Straight down at the bottom of the picture is floor (about 2 m ahead); the dusk sky there would be orange.
     const dusk = await pixel(page, 0.5, 0.98);
@@ -123,7 +176,7 @@ const modes = {
 
   async panel() {
     const { browser, page, errors } = await openBrowser();
-    check('the room reports ready', await loadRoom(page));
+    check('the room reports ready', await loadRealRoom(page));
     const rows = () => page.evaluate(() => window.room._test.panel.rows());
     const filled = (list) => list.filter((r) => r.text !== '' || r.who !== '');
     check('the panel has eight rows, empty at first', (await rows()).length === 8 && filled(await rows()).length === 0, JSON.stringify(await rows()));
@@ -198,7 +251,7 @@ const modes = {
 
   async enter() {
     const { browser, page, errors } = await openBrowser({ slowStart: 600 });
-    check('the room reports ready', await loadRoom(page));
+    check('the room reports ready', await loadRealRoom(page));
     await page.waitForFunction(() => !document.getElementById('enterVR').disabled, { timeout: 5000 }).catch(() => {});
     const state = () => page.evaluate(() => ({
       requests: window.__requests, mode: window.room.mode, session: !!window.room._test.world.session,
@@ -260,7 +313,7 @@ const modes = {
 
   async refused() {
     const { browser, page, errors } = await openBrowser({ failStarts: 1 });
-    check('the room reports ready', await loadRoom(page));
+    check('the room reports ready', await loadRealRoom(page));
     const frame = await keyboardFrame(page);
     const own = () => page.evaluate(() => !document.getElementById('enterVR').hidden && !document.getElementById('enterAR').hidden);
     check('with the helper frame the page hides its own Enter buttons', (await own()) === false);
@@ -282,7 +335,7 @@ const modes = {
 
   async nolayers() {
     const { browser, page, errors } = await openBrowser();
-    check('the room reports ready', await loadRoom(page, '?layers=0'));
+    check('the room reports ready', await loadRealRoom(page, '?layers=0'));
     await (await keyboardFrame(page)).click('#vr');
     await sleep(1200);
     const got = await page.evaluate(() => ({ mode: window.room.mode, optional: window.__lastInit && window.__lastInit.optionalFeatures }));
@@ -310,7 +363,7 @@ const modes = {
       },
     });
     const enter = async (query) => {
-      check(`the room reports ready (${query || 'no switch'})`, await loadRoom(page, query));
+      check(`the room reports ready (${query || 'no switch'})`, await loadRealRoom(page, query));
       const logFrom = kbLogLength();
       await (await keyboardFrame(page)).click('#vr');
       await sleep(1200);
@@ -334,7 +387,7 @@ const modes = {
 
   async blocked() {
     const { browser, page, errors } = await openBrowser();
-    check('the room reports ready', await loadRoom(page));
+    check('the room reports ready', await loadRealRoom(page));
     // Each address is asked for by a page script and raced against a timer of 3 s: refused means within 1 s.
     const ask = (address) => page.evaluate(async (address) => {
       const start = performance.now();
@@ -360,7 +413,7 @@ const modes = {
     const { browser, page, errors } = await openBrowser();
     const title = () => page.evaluate(() => window.room._test.panel.titleText());
     // With the switch: the title shows the numbers, and the end of the session leaves a line in the log.
-    check('the room reports ready (?fps=1)', await loadRoom(page, '?fps=1'));
+    check('the room reports ready (?fps=1)', await loadRealRoom(page, '?fps=1'));
     check('the meter is there', await page.evaluate(() => window.room._test.meter != null));
     let logFrom = kbLogLength();
     await (await keyboardFrame(page)).click('#vr');
@@ -374,7 +427,7 @@ const modes = {
     const lines = await kbLogSince(logFrom, /frames: /);
     check('leaving leaves a line about the frames in the keyboard log', lines.some((l) => /frames: \d+ a second, slowest \d+ ms, longest slow run \d+\.\d\d s$/.test(l)), lines.join(' | '));
     // Without the switch: nothing of this happens.
-    check('the room reports ready (no switch)', await loadRoom(page));
+    check('the room reports ready (no switch)', await loadRealRoom(page));
     check('there is no meter', await page.evaluate(() => window.room._test.meter === null));
     logFrom = kbLogLength();
     await (await keyboardFrame(page)).click('#vr');
@@ -392,7 +445,7 @@ const modes = {
   async link() {
     const { browser, page, errors } = await openBrowser();
     if (!check('this run started the bridge itself, so its pairing code can be read', !!pairingCode())) return browser;
-    check('the room reports ready', await loadRoom(page));
+    check('the room reports ready', await loadRealRoom(page));
     const ui = () => page.evaluate(() => ({
       status: document.getElementById('status').textContent,
       pair: !document.getElementById('pair').hidden, chat: !document.getElementById('chat').hidden,
@@ -423,7 +476,7 @@ const modes = {
     now = await ui();
     check('the page log has both lines', now.log.includes('You: ping me') && now.log.includes('bridge: I heard: ping me'), now.log);
 
-    check('after a reload the room is ready again', await loadRoom(page));
+    check('after a reload the room is ready again', await loadRealRoom(page));
     await page.waitForFunction(() => !document.getElementById('chat').hidden, { timeout: 5000 }).catch(() => {});
     now = await ui();
     check('the stored token connects without a code', now.chat && !now.pair && now.status === 'Connected to bridge', JSON.stringify(now));

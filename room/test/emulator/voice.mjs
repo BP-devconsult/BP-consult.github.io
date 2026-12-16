@@ -19,6 +19,7 @@
 //   refused  a browser that does not give the microphone: the page and the panel say so, and nothing hangs
 //   desktop  no session: the page's own button, held with the mouse, does the same as A
 //   typed    a typed message is answered aloud
+import { noChatLine } from '../../../bridge/agents/service.js';
 import { openBrowser, loadRoom, enterVR, pair, controllers, voiceFile, chatText, runModes, startBridge, stopBridge, check, sleep, STAND_IN_ENGINE } from './harness.mjs';
 
 const HINT = 'Room: Hold to talk: Hold A or X while you talk, and let go when you are done.';
@@ -155,7 +156,7 @@ async function checkExchange(page, chat) {
     check('and it was not silence: the microphone\'s sound came through', Number(facts[3]) > 0.02, facts[3]);
   }
   const answer = line(talk, 'bridge: I heard: heard');
-  check('the bridge answers in the chat', answer === 'bridge: I heard: ' + mine.slice('You: '.length), answer);
+  check('the bridge answers in the chat', answer === 'bridge: ' + noChatLine(mine.slice('You: '.length)), answer);
   check('the orb starts to speak', await until(page, () => window.__seen.orb.includes('speaking')), JSON.stringify((await seen(page)).orb));
   check('and is done again', await until(page, () => !window.room._test.player.speaking && window.__seen.samples > 0), JSON.stringify(await seen(page)));
   const now = await seen(page);
@@ -303,7 +304,7 @@ const modes = {
     check('A pressed while the orb speaks silences it within 0.3 s', silent, silent ? 'silent after ' + took + ' ms' : 'still speaking after ' + took + ' ms');
     check('and the room listens', await until(page, () => window.room.talk.state === 'listening'), await talkState(page));
     await sleep(1200);
-    const whole = spokenSamples('I heard: ' + long);
+    const whole = spokenSamples(noChatLine(long));
     const now = await seen(page);
     check('the bridge stopped making sound: fewer samples came than the whole text has', now.samples > 0 && now.samples < whole, now.samples + ' of ' + whole);
     await set('right', 'a-button', 0);
@@ -555,11 +556,11 @@ const modes = {
     const { browser, page, errors, chat } = await openRoom({ vr: false });
     await page.type('#msg', 'hello orb');
     await page.keyboard.press('Enter');
-    check('the bridge answers the typed message', await until(page, () => window.room.chat.entries.some((e) => e.author === 'bridge' && e.text === 'I heard: hello orb')), await chat());
+    check('the bridge answers the typed message', await untilChat(page, 'bridge: ' + noChatLine('hello orb'), 8000), await chat());
     check('and the orb speaks the answer', await until(page, () => window.__seen.orb.includes('speaking')), JSON.stringify(await seen(page)));
     check('to its end', await until(page, () => !window.room._test.player.speaking && window.__seen.samples > 0), JSON.stringify(await seen(page)));
     const now = await seen(page);
-    check('every sample the engine made was played', now.samples === spokenSamples('I heard: hello orb'), now.samples + ' of ' + spokenSamples('I heard: hello orb'));
+    check('every sample the engine made was played', now.samples === spokenSamples(noChatLine('hello orb')), now.samples + ' of ' + spokenSamples(noChatLine('hello orb')));
     check('the orb thought while the voice was being made, spoke, and is idle again, without listening', now.orb.join(',') === 'idle,thinking,speaking,idle', now.orb.join(','));
     check('the microphone was never opened', (await page.evaluate(() => window.room._test.mic.on)) === false);
     check('no page errors', errors.length === 0, errors.slice(0, 5).join(' | '));

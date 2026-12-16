@@ -160,3 +160,63 @@ test('the room box: a bar or the orb is never under 0.15 m, over 3 m or further 
   assert.equal(holdInRoom(same, same), same, 'the answer may be the array that was given');
   assert.deepEqual(same, [3, 0.15, 3]);
 });
+
+import { anglesOf, rotOf } from '../src/windows/pose.js';
+
+const GRID_YAWS = [];
+for (let d = -170; d <= 170; d += 20) GRID_YAWS.push(deg(d));
+const GRID_PITCHES = [];
+for (let d = -60; d <= 60; d += 15) GRID_PITCHES.push(deg(d));
+
+test('rotOf makes the turn three.js makes for a window that does not roll', () => {
+  const q = Math.SQRT1_2;
+  const nearQuat = (a, b) => a.length === 4 && a.every((n, i) => near(n, b[i]));
+  assert.ok(nearQuat(rotOf(0, 0), [0, 0, 0, 1]));
+  assert.ok(nearQuat(rotOf(Math.PI / 2, 0), [0, q, 0, q]));
+  assert.ok(nearQuat(rotOf(0, Math.PI / 2), [q, 0, 0, q]));
+  assert.ok(nearQuat(rotOf(Math.PI / 2, Math.PI / 2), [0.5, 0.5, -0.5, 0.5]));
+  for (const yaw of GRID_YAWS) for (const pitch of GRID_PITCHES) {
+    assert.ok(near(Math.hypot(...rotOf(yaw, pitch)), 1), 'one long at ' + yaw + ', ' + pitch);
+  }
+  const out = [9, 9, 9, 9];
+  assert.equal(rotOf(0, 0, out), out);
+  assert.deepEqual(out, [0, 0, 0, 1]);
+});
+
+test('anglesOf undoes rotOf', () => {
+  for (const yaw of GRID_YAWS) for (const pitch of GRID_PITCHES) {
+    const back = anglesOf(rotOf(yaw, pitch));
+    assert.ok(near(back.yaw, yaw) && near(back.pitch, pitch), 'at ' + yaw + ', ' + pitch + ': ' + back.yaw + ', ' + back.pitch);
+  }
+  const out = { yaw: 9, pitch: 9 };
+  assert.equal(anglesOf(rotOf(0.3, 0.2), out), out);
+  assert.ok(near(out.yaw, 0.3) && near(out.pitch, 0.2));
+});
+
+/** The turn about Y by `yaw` multiplied by the turn about X by `pitch`, written out here so that the tilt may pass 90 degrees. */
+function yawThenPitch(yaw, pitch) {
+  const [sy, cy, sp, cp] = [Math.sin(yaw / 2), Math.cos(yaw / 2), Math.sin(pitch / 2), Math.cos(pitch / 2)];
+  // (0, sy, 0, cy) * (sp, 0, 0, cp)
+  return [cy * sp, sy * cp, -sy * sp, cy * cp];
+}
+const shortWay = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+
+test('a turn tipped past upright keeps its yaw', () => {
+  for (const yaw of [0, 0.8, -2.5]) for (const d of [100, 135, 170, -100]) {
+    const back = anglesOf(yawThenPitch(yaw, deg(d)));
+    assert.ok(shortWay(back.yaw, yaw) < 1e-9, 'yaw ' + yaw + ' at ' + d + ' degrees read as ' + back.yaw);
+    assert.ok(Math.abs(back.pitch - deg(d)) < 1e-9, 'pitch ' + d + ' degrees read as ' + back.pitch);
+  }
+});
+
+test('anglesOf reads a level and a tilted window as before', () => {
+  for (let yaw = -3; yaw <= 3.0001; yaw += 0.5) for (let d = -60; d <= 60; d += 15) {
+    const back = anglesOf(rotOf(yaw, deg(d)));
+    assert.ok(Math.abs(back.yaw - yaw) < 1e-9 && Math.abs(back.pitch - deg(d)) < 1e-9, 'at ' + yaw + ', ' + d + ': ' + back.yaw + ', ' + back.pitch);
+  }
+});
+
+test('a tilt past upright is held at the limit, on its own side', () => {
+  assert.equal(clampTilt(anglesOf(yawThenPitch(0.8, deg(100))).pitch), TILT_LIMIT);
+  assert.equal(clampTilt(anglesOf(yawThenPitch(0.8, deg(-100))).pitch), -TILT_LIMIT);
+});

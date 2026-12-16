@@ -2,6 +2,26 @@
 // No SDK import here, so this file can be unit-tested with plain Node.
 
 const TYPES = ['pointerdown', 'pointerleave', 'pointercancel', 'pointerup'];
+const afterEvery = new Set(); // what runs after every press of every target (afterAnyPress)
+
+/**
+ * Calls `fn()` after every press that `onPress` delivers, on any target in the room, once that press's own callback has run, also
+ * when the callback throws.
+ * @param {() => void} fn
+ * @returns {() => void} takes `fn` off again
+ */
+export function afterAnyPress(fn) {
+  afterEvery.add(fn);
+  return () => { afterEvery.delete(fn); };
+}
+
+function delivered(fn, event) {
+  try {
+    fn(event);
+  } finally {
+    for (const after of [...afterEvery]) after();
+  }
+}
 
 /**
  * Calls `fn(event)` once for each press of `target`: a pointer went down on it and comes up on it, with no leave
@@ -17,7 +37,7 @@ export function onPress(target, fn) {
       case 'pointerdown': down.add(event.pointerId); break;
       case 'pointerleave':
       case 'pointercancel': down.delete(event.pointerId); break;
-      case 'pointerup': if (down.delete(event.pointerId)) fn(event); break;
+      case 'pointerup': if (down.delete(event.pointerId)) delivered(fn, event); break;
     }
   };
   for (const type of TYPES) target.addEventListener(type, listener);

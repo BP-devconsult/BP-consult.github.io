@@ -1,7 +1,6 @@
 {
   "port": 8787,
   "host": "127.0.0.1",
-  "tokenHours": 12,
   "publicHost": "",
   "maxBadCodes": 5,
   "lockSeconds": 60,
@@ -9,5 +8,9 @@
   "lanPort": 0,
   "lanCert": "lan-cert.pem",
   "lanKey": "lan-key.pem",
-  "speech": { "engine": "auto", "threads": 2 }
+  "speech": { "engine": "auto", "threads": 2 },
+  "dataDir": "",
+  "tokenDays": 30,
+  "folders": ["C:\\Users\\you\\projects"],
+  "agents": { "runtime": "sdk", "model": "claude-opus-5-5", "effort": "medium", "claudePath": "" }
 }

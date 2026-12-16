@@ -47,6 +47,7 @@ export class PanelSystem extends createSystem({}) {
     this.barEl.addEventListener('pointerenter', enter);
     this.barEl.addEventListener('pointerleave', leave);
     this.cleanupFuncs.push(
+      onPress(el('open-rooms'), () => this.actions.rooms && this.actions.rooms()),
       onPress(el('face-me'), () => this.actions.faceMe && this.actions.faceMe()),
       onPress(el('open-settings'), () => this.actions.settings && this.actions.settings()),
       () => this.barEl.removeEventListener('pointerenter', enter),
@@ -58,7 +59,7 @@ export class PanelSystem extends createSystem({}) {
     this.status('Not connected');
   }
 
-  /** Says what the panel's own buttons do: { settings(), faceMe() }. A call keeps the actions it does not name. */
+  /** Says what the panel's own buttons do: { settings(), faceMe(), rooms() }. A call keeps the actions it does not name. */
   bind(actions) { Object.assign(this.actions, actions); }
 
   /** Adds a line by `author` ("You", "Claude", "Room" or an agent's name). */

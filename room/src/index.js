@@ -2,6 +2,17 @@ import { AudioContext as SdkAudio, World, DomeGradient } from '@iwsdk/core';
 import projectOptions from 'virtual:iwsdk-project';
 import { ControlsSystem } from './controls-system.js';
 import { HandleSystem } from './handle-system.js';
+import { FrameSystem } from './frame-system.js';
+import { registerAgents } from './agents/register.js';
+import { createWindowModel } from './windows/model.js';
+import { createWindowKeeper } from './windows/keeper.js';
+import { createTextTarget } from './text-target.js';
+import { createSettingsBridge } from './settings-bridge.js';
+import { RoomsWindowSystem } from './rooms-window-system.js';
+import { createSwitcher } from './windows/switcher.js';
+import { S13_ROOM, createS13Judge, s13Placements } from './windows/s13.js';
+import { addPictures } from './s13-pictures.js';
+import { newId, nowTime } from '../../shared/ids.js';
 import { createBox } from './keyboard/box.js';
 import { mountKeyboardFrame } from './keyboard/frame.js';
 import { createKeyboard } from './keyboard/recipe.js';
@@ -9,7 +20,7 @@ import { createReporter } from './keyboard/report.js';
 import { createWaits } from './keyboard/waits.js';
 import { HandsSystem } from './hands-system.js';
 import { createFrameMeter } from './frame-meter.js';
-import { createLink } from './link.js';
+import { createLink, REASONS } from './link.js';
 import { awake, createMic } from './mic.js';
 import { HOW_TO } from './controls-list.js';
 import { createMicFirst } from './mic-first.js';
@@ -28,6 +39,7 @@ import { createTalk, TALK_STATUS } from './voice/talk.js';
 import { sessionSupport, wireSession, withoutSessionFeature } from './xr-launch.js';
 
 const query = new URLSearchParams(location.search);
+const s13 = query.get('s13') === '1'; // the page for check S13: twenty picture windows and the frame meter, no bridge
 if (query.get('layers') === '0') withoutSessionFeature('layers');
 // Lines for the bridge's kbtest.log (keyboard/report.js): each keyboard use, and how each session draws.
 const report = createReporter(location);
@@ -41,6 +53,8 @@ world.registerSystem(PanelSystem);
 world.registerSystem(SettingsSystem);
 world.registerSystem(ControlsSystem);
 world.registerSystem(HandleSystem);
+world.registerSystem(FrameSystem);
+world.registerSystem(RoomsWindowSystem);
 world.registerSystem(VoiceSystem);
 world.registerSystem(HandsSystem);
 const spaces = world.getSystem(SpaceSystem);
@@ -49,6 +63,9 @@ const panel = world.getSystem(PanelSystem);
 const settings = world.getSystem(SettingsSystem);
 const controls = world.getSystem(ControlsSystem);
 const handle = world.getSystem(HandleSystem);
+const frames = world.getSystem(FrameSystem);
+const roomsWindow = world.getSystem(RoomsWindowSystem);
+const windows = createWindowModel({ now: () => nowTime(), newId: () => newId('placement') });
 const voiceOut = world.getSystem(VoiceSystem);
 const hands = world.getSystem(HandsSystem);
 
@@ -59,7 +76,7 @@ const page = createPageUi({
   onFloor: () => setFloor(!spaces.floor),
   onTalk: (held) => roomVoice.hold(held, 'page'),
   onPair: (code) => link.connect(code),
-  onChat: (text) => deliver(text),
+  onChat: (text) => textTarget.send(text),
   inSession: () => world.session != null,
 });
 // The space and the floor are changed here and nowhere else, whoever asks: the page's toolbar, a controller button,
@@ -87,7 +104,7 @@ const sessionName = (kind) => (kind === 'ar' ? 'Passthrough' : 'VR');
 let toldHow = false;
 // The frame meter (rule X-3), only behind ?fps=1: its numbers go into the panel's title once a second and into the
 // keyboard log every ten seconds and when the session ends. Numbers only.
-const meter = query.get('fps') === '1' ? createFrameMeter() : null;
+const meter = query.get('fps') === '1' || s13 ? createFrameMeter() : null;
 const METER_TITLE_S = 1;
 const METER_LOG_S = 10;
 let meterTitleAt = null; // the frame clock's time of the last title and log write; null until the session's first frame
@@ -115,6 +132,7 @@ const session = wireSession(world, {
     });
     // A session that opened right after the page's microphone question: the keyboard watches typing in it.
     handle.sessionStarted();
+    frames.sessionStarted();
     keyboard.sessionStarted(xrSession, mode, { afterQuestion: micFirst.answerBefore() !== null });
   },
   onEnd() {
@@ -173,8 +191,8 @@ const keyboard = createKeyboard({
   session: () => world.session || null,
   browser: () => { const ua = navigator.userAgent; return (ua.match(/OculusBrowser\/[\d.]+/) || ua.match(/Chrome\/[\d.]+/) || ['unknown'])[0]; },
   after: waits.after, cancel: waits.cancel, now: () => performance.now(),
-  ui: { typing: (text, active) => panel.typing(text, active), notice: (title, body) => panel.notice(title, body) },
-  send: (text) => deliver(text),
+  ui: { typing: (text, active) => textTarget.typing(text, active), notice: (title, body) => panel.notice(title, body) },
+  send: (text) => textTarget.send(text),
   report,
 });
 // Key presses that reach this page after the frame's box took over mean the browser still sends the keyboard here.
@@ -182,6 +200,8 @@ addEventListener('keydown', () => keyboard.pageKey(), true);
 // The waits and the look at the page's box run on the timer above and on every frame of a session.
 world.onXRFrame((frame, delta, time) => {
   waits.run(); keyboard.poll();
+  const verdict = s13Judge ? s13Judge.frame(time) : null;
+  if (verdict) { panel.notice('Check S13', verdict.text); report(verdict.line); }
   if (!meter || !meterOn) return;
   meter.frame(time); // the SDK's own clock, in seconds and not capped
   if (meterTitleAt === null) meterTitleAt = meterLogAt = time;
@@ -201,13 +221,14 @@ const link = createLink({
     connected() { page.connected(); setLinkStatus('Connected'); },
     offline(seconds) { page.offline(seconds); setLinkStatus('Bridge offline'); voiceChoice.offline(); },
     voice(state) { roomVoice.bridge(state); showVoices(); },
+    problem: (sentence) => page.log('Room', sentence),
     ready(features) {
       // A bridge older than the room is told to the person once, in the chat and on the page.
       if (voiceChoice.ready(features)) { panel.say('Room', RESTART_BRIDGE); page.log('Room', RESTART_BRIDGE); }
     },
   },
   room: {
-    say(agent, text) { panel.say(agent, text); roomVoice.said(); },
+    say(agent, text, sessionId) { if (!sessionId) panel.say(agent, text); roomVoice.said(); },
     notice: (title, body) => panel.notice(title, body),
     setEnvironment: (name) => setSpace(name),
     heard: (id, text, problem) => roomVoice.heard(id, text, problem),
@@ -268,8 +289,23 @@ settings.bind({
   },
 });
 handle.bind({ storage: window.localStorage, notice: (title, body) => panel.notice(title, body) });
+const keeper = createWindowKeeper({ model: windows, frames, send: (message) => link.send(message), later: (ms, fn) => setTimeout(fn, ms), now: () => performance.now() });
+for (const type of keeper.types) link.on(type, keeper.take);
+const switcher = createSwitcher({ ask: link.ask, flush: keeper.flush, homeRoomId: () => link.homeRoomId, currentRoomId: () => windows.roomId, notice: (title, body) => panel.notice(title, body), openRoomsList: () => roomsWindow.open() });
+link.on('command', (message) => switcher.command(message));
+roomsWindow.bind({ model: windows, frames, ask: link.ask, askText: (question) => textTarget.askText(question), cancelText: () => textTarget.cancel(), currentRoomId: () => windows.roomId, onOpen: (roomId) => switcher.open(roomId) });
+const s13Judge = s13 ? createS13Judge() : null;
+function startS13() { windows.load(S13_ROOM, s13Placements(nowTime())); frames.sync(); addPictures(world, frames, windows.list().map((p) => p.id)); }
+frames.bind({ model: windows, notice: (title, body) => panel.notice(title, body) });
+if (s13) startS13(); // after frames.bind: the pictures hang on the bodies of frames that exist
+const agents = registerAgents(world, { link, frames, windows, panel, orb, settings, handle, keyboard, page });
+const textTarget = createTextTarget({ agents, panel, deliver, later: (ms, fn) => { const timer = setTimeout(fn, ms); return () => clearTimeout(timer); } });
+const settingsBridge = createSettingsBridge({ settings, ask: link.ask, send: (message) => link.send(message), notice: (title, body) => panel.notice(title, body), agentName: (agentId) => agents.roster.agentRecord(agentId)?.name ?? null, offlineReason: REASONS.offline, unsureReasons: [REASONS.lost, REASONS.timeout] });
+settings.bind(settingsBridge.actions);
+link.on('room_state', (message) => settingsBridge.prefs(message.preferences));
+link.on('prefs', (message) => settingsBridge.prefs(message.preferences));
 setSpace(spaces.space); // marks the space in use in the page and in Settings
-panel.bind({ settings: () => settings.toggle(), faceMe: () => handle.faceMe() });
+panel.bind({ settings: () => settings.toggle(), faceMe: () => handle.faceMe(), rooms: () => switcher.command({ type: 'command', name: 'rooms', args: {} }) });
 orb.stateSource = roomVoice.orbState;
 orb.source = roomVoice.orbLevel;
 hands.bind({ talk: (held) => roomVoice.hold(held, 'hand') });
@@ -281,8 +317,8 @@ hands.bind({
 controls.bind({
   talk: (held) => roomVoice.hold(held, 'controller'),
   settings: () => settings.toggle(),
-  scroll: (rows) => panel.glide(rows),
-  offset: () => panel.chat.offset,
+  scroll: (rows) => { if (!agents.scroll(rows)) panel.glide(rows); },
+  offset: () => agents.offset() ?? panel.chat.offset,
 });
 
 /**
@@ -296,6 +332,8 @@ function deliver(text) {
   else panel.notice('Not connected', 'You typed: ' + text + '\n\nThe bridge is not connected, so it was not sent. To connect, pair on the page outside VR.');
   return sent;
 }
+
+const TRYOUT_LINE = 'This is the try-out room. Its agents are a scripted stand-in and use none of your plan.';
 
 // A small API for the bridge link, the flat page and the tests.
 window.room = {
@@ -327,6 +365,15 @@ window.room = {
     panel,
     settings,
     handle,
+    keeper,
+    roomsWindow,
+    switcher,
+    startS13,
+    windows,
+    frames,
+    agents,
+    textTarget,
+    settingsBridge,
     keyboard,
     frame,
     box,
@@ -349,4 +396,4 @@ const support = await sessionSupport();
 page.setSupport(support);
 frame.setSupport(support);
 page.setStatus(support.vr || support.ar ? 'Ready' : 'No headset found (desktop preview)');
-if (link.isDemo) { page.hideLink(); setLinkStatus('Demo'); } else link.connect();
+if (link.isDemo) { page.hideLink(); setLinkStatus('Demo'); } else if (!s13) { if (link.agent === 'fake') panel.say('Room', TRYOUT_LINE); link.connect(); }

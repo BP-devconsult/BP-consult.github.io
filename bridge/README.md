@@ -11,12 +11,14 @@ The program on your computer that the Quest room connects to. Same steps on Wind
 
 ## Each time
 
-1. In the `bridge` folder (Terminal on Linux, PowerShell on Windows): `npm start`. It prints an 8-character pairing code.
+1. Double-click the shortcut "Claude room bridge" on your desktop (make it once with `npm run shortcut` in the bridge folder). The bridge starts minimized and shows an 8-character pairing code in its window and in its log. `npm start` in the bridge folder does the same in a terminal.
 2. In a second terminal (once is enough, it remembers): `tailscale serve --bg 8787`. It prints your `https://<computer>.<tailnet>.ts.net` address.
 3. Put that name (without `https://`) in `config.json` as `publicHost` and restart the bridge, so only your own page can connect.
 4. On the Quest, open that address in the Quest Browser, type the pairing code, then Enter VR.
 
-The Quest remembers the pairing for 12 hours. Restarting the bridge forgets all pairings.
+A paired Quest stays paired for 30 days, also when the bridge is restarted. The bridge keeps only a fingerprint of each pairing, never the pairing itself. To forget every paired device, press "Forget all devices" in the room's Settings, or run `npm run forget-devices` in the bridge folder.
+
+To stop the bridge, click its window and press Ctrl+C, or close the window.
 
 ## Public link (no Tailscale on the Quest)
 
@@ -88,9 +90,27 @@ If the room says "Voice is not ready: Voice is not set up on this computer", ste
 
 The models and the two packages are never committed.
 
+## Agents
+
+Real Claude Code agents answer in the room. They run through the Agent SDK, and they use the Claude Code that is already installed on this computer.
+
+- **Install.** Once, in the folder `bridge/agents/sdk`: `npm install --omit=optional --ignore-scripts`. It fetches the Agent SDK and its three helper packages, about 38 MB. The two options keep out the 315 MB Windows program that would otherwise come with it: the agents use the Claude Code that is already installed on the computer.
+- **Sign-in.** Claude Code on the computer must be signed in with your Claude plan: run `claude auth login` once in a terminal. The bridge never reads or stores your sign-in; Settings in the room shows only which plan is in use.
+- **Folders.** The config key `folders` is the list of folders agents may work in. Only the folders of this list can be picked for an agent, and with an empty list no agent can be started. A folder that holds the data folder or the checkout of this repo, or lies inside one of them, is left out. Agents never work outside the list, also not through `..` or a link. The "Folders" button of a chat window opens another folder of the list to that agent.
+- **Models and levels.** An agent starts with the model the new agent page shows: Opus 5.5 at medium effort unless the config says otherwise. The page offers Opus 5.5, Fable 5.2, Sonnet 5.5 and Haiku 5.5. "Use Sonnet", "use Haiku" and "use Opus" switch the model by voice. An agent has three levels: "Ask first", "Edits OK" and "No prompts". "No prompts" can be switched on only from the headset, in two presses.
+- To try the room without using your plan, add `?agent=fake` to the room's address; see "Trying the room without a real agent".
+
+## Trying the room without a real agent
+
+To try the room without a real agent, add `?agent=fake` to the end of the room's address. A scripted stand-in answers then, nothing is sent to Claude, and its rooms are kept apart from your real ones.
+
+## The data folder
+
+The bridge keeps what it must remember in `vr-room-data` in your user folder, unless `dataDir` in `config.json` names another folder. The bridge refuses to start when that folder lies inside the checkout, because the repo is public. The folder holds the rooms, their windows and chats, the agents, the paired devices, the preferences, the daily log files, and the trash of deleted rooms, which is kept 30 days. A file that cannot be read is set aside with the ending `.broken`, a fresh one is made, and the bridge says so. The folder is never committed and never leaves the computer.
+
 ## Updating
 
-In the repo folder: `git pull`. That brings the newest room: GitHub builds it into the `web` folder after each change, so nothing is built on your computer. Restart the bridge when a file in the `bridge` folder changed, and run `npm install` there again when `package.json` changed. A room that is newer than the running bridge says so: "Restart the bridge on the PC to finish the update." Since the voice loop, `npm install` also fetches the two speech packages of the "Voice" part (about 45 MB on Windows and 55 MB on Linux). If you do not want them, run `npm install --omit=optional` instead: the bridge then works as before, with typed chat only. A restarted bridge has forgotten all pairings, so pair again.
+In the repo folder: `git pull`. That brings the newest room: GitHub builds it into the `web` folder after each change, so nothing is built on your computer. Restart the bridge when a file in the `bridge` folder changed, and run `npm install` there again when `package.json` changed. A room that is newer than the running bridge says so: "Restart the bridge on the PC to finish the update." Since the voice loop, `npm install` also fetches the two speech packages of the "Voice" part (about 45 MB on Windows and 55 MB on Linux). If you do not want them, run `npm install --omit=optional` instead: the bridge then works as before, with typed chat only. The Agent SDK has a folder of its own, `bridge/agents/sdk`, so that this does not touch it; see "Agents".
 
 ## What it serves
 
@@ -103,7 +123,28 @@ After an update of the room, [docs/HEADSET-CHECK.md](../docs/HEADSET-CHECK.md) l
 
 ## Settings
 
-Copy `config.example.json` to `config.json` to change the port or pairing length. `config.json` is never committed.
+Copy `config.example.json` to `config.json` to change a setting. `config.json` is never committed.
+
+- `port`: the port the bridge listens on (8787).
+- `host`: the address it listens on (`127.0.0.1`).
+- `publicHost`: your `ts.net` name without `https://`, so that only your own page can connect (empty).
+- `maxBadCodes`: how many wrong pairing codes lock pairing (5).
+- `lockSeconds`: how long pairing stays locked (60).
+- `allowedOrigins`: more page addresses that may connect (none).
+- `lanPort`: the port of the home Wi-Fi link (0 is off).
+- `lanCert`: the certificate file of that link (`lan-cert.pem` in the example, empty by default).
+- `lanKey`: the key file of that link (`lan-key.pem` in the example, empty by default).
+- `speech`: the speech settings.
+  - `engine`: `auto` (the default) or `none`.
+  - `threads`: how many processor threads each model may use, 1 to 16. Unless it is set, half of the computer's threads, at least 2 and at most 4.
+- `dataDir`: the data folder (empty: `vr-room-data` in your user folder).
+- `tokenDays`: how long a pairing lasts, in days (30, from 1 to 365).
+- `folders`: the folders agents may work in, for example `C:\\Users\\you\\projects` (empty: no agent can be started). In `config.json` every backslash of a path is written twice, as here.
+- `agents`: the agent settings.
+  - `runtime`: `sdk`, the only form that is built.
+  - `model`: the model an agent starts with (`claude-opus-5-5`).
+  - `effort`: how hard it thinks, one of low, medium, high, xhigh or max (`medium`).
+  - `claudePath`: where the `claude` program is (empty: the bridge looks for it itself).
 
 ## Stop sharing
 

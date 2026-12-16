@@ -14,6 +14,7 @@
 //   novoice  a bridge with no voice: the window says it needs the bridge, then says the bridge's own reason; Space still works
 //   nospeak  a bridge whose engine hears but cannot speak: the window lists the voices, and Play on the first one says
 //            why it is silent, in the window's note, while the orb stays silent
+//   agents   the Agents button opens a page that shows how Claude Code is signed in, the models, the always-allowed rules with a Remove button each, and Forget all devices in two steps; one press forgets nothing
 //   oldbridge  a bridge older than the room (its ready names no features): the room says once, in the chat and on the page,
 //            that the bridge needs a restart, keeps Settings usable, and does not say it again when it connects anew
 import { openBrowser, loadRoom, enterVR, controllers, runModes, check, sleep, aim, pair, startBridge, stopBridge, STAND_IN_ENGINE } from './harness.mjs';
@@ -362,6 +363,83 @@ const modes = {
       await sleep(1200);
       await startBridge(BRIDGE);
     }
+    return browser;
+  },
+
+  async agents() {
+    const { browser, page, errors, pressIn, look, where } = await enterRoom();
+    await page.evaluate(() => window.room.settings.open());
+    await sleep(500);
+    await page.evaluate(() => {
+      const calls = { setup: 0, removed: [], forgot: 0 };
+      window.__calls = calls;
+      window.room._test.settings.bind({ setup: () => { calls.setup++; }, removeRule: (id) => calls.removed.push(id), forgetDevices: () => { calls.forgot++; } });
+    });
+    const calls = () => page.evaluate(() => window.__calls);
+    const result = {
+      folders: [{ path: 'C:\\Users\\you\\projects', name: 'projects' }],
+      account: { kind: 'plan', label: 'Claude Max' },
+      models: [{ id: 'claude-opus-5-5', name: 'Opus 5.5' }, { id: 'claude-sonnet-5-5', name: 'Sonnet 5.5' }],
+    };
+    const rule = (i, tool = 'Edit', folder = 'C:\\Users\\you\\projects\\notes') => ({ id: 'r' + i, agentId: 'ag_aaaaaaaaaa', tool, folder });
+    const showRules = (rules) => page.evaluate((rules) => window.room._test.settings.showRules(rules, () => 'Ada'), rules);
+
+    await pressIn('st-agents');
+    let now = await look();
+    check('a press on Agents shows the Agents page', now.page === 'agents', now.page);
+    check('and asks the bridge once', (await calls()).setup === 1, JSON.stringify(await calls()));
+    check('and says it is asking', now.agents.signIn === 'Asking the bridge. One moment.', now.agents.signIn);
+    check('the Help button reads Back', now.helpButton === 'Back', now.helpButton);
+    await pressIn('st-help');
+    now = await look();
+    check('a press on Back returns to the main page', now.page === 'main' && now.helpButton === 'Help', JSON.stringify([now.page, now.helpButton]));
+    await pressIn('st-help');
+    check('on the help page the Agents button is not shown', (await look()).page === 'help' && !(await page.evaluate(() => window.room._test.settings.agentsButtonEl.properties.peek().display !== 'none')), JSON.stringify(await look()));
+    await pressIn('st-help');
+    await pressIn('st-agents');
+
+    await page.evaluate((result) => window.room._test.settings.showSetup({ status: 'ready', result }), result);
+    now = await look();
+    check('the sign-in line says the plan', now.agents.signIn === 'Claude Code on your computer is signed in with your Claude plan: Claude Max.', now.agents.signIn);
+    check('and the models line lists both', now.agents.models === 'Agents can use these models: Opus 5.5, Sonnet 5.5.', now.agents.models);
+
+    await showRules([rule(1), rule(2), rule(3), rule(4), rule(5)]);
+    now = await look();
+    check('five rules show three texts', now.agents.rules.length === 3 && now.agents.rules[0] === 'Ada may use Edit in notes without asking.', JSON.stringify(now.agents.rules));
+    check('and the note of two more', now.agents.rulesNote === 'There are 2 more. Remove one to see the next.', now.agents.rulesNote);
+    await pressIn('st-rule-remove-2');
+    check('a press on the second Remove calls removeRule with that rule', JSON.stringify((await calls()).removed) === '["r2"]', JSON.stringify(await calls()));
+
+    // The worst case: five long rules, so that three rule texts, the note of two more, Refresh and the confirm note stand on the page together.
+    await showRules([rule(1, 'T'.repeat(20), 'C:\\Users\\you\\' + 'f'.repeat(30)), rule(2, 'T'.repeat(20), 'C:\\Users\\you\\' + 'g'.repeat(30)), rule(3, 'T'.repeat(20), 'C:\\Users\\you\\' + 'h'.repeat(30)), rule(4, 'T'.repeat(20), 'C:\\Users\\you\\' + 'i'.repeat(30)), rule(5, 'T'.repeat(20), 'C:\\Users\\you\\' + 'j'.repeat(30))]);
+    await pressIn('st-forget');
+    const title = await where('settings', 'st-title');
+    for (const id of ['st-forget-note', 'st-forget-yes']) {
+      const at = await where('settings', id);
+      const down = title[1] - at[1];
+      check(id + ' lies inside the panel\'s 60 cm', down > 0 && down < 0.57, down.toFixed(3));
+    }
+    await pressIn('st-forget-keep');
+    check('Keep them brings back Forget all devices', JSON.stringify((await look()).agents.forgetButtons) === '["Forget all devices"]', JSON.stringify((await look()).agents));
+
+    await pressIn('st-forget');
+    now = await look();
+    check('one press on Forget all devices forgets nothing', (await calls()).forgot === 0, JSON.stringify(await calls()));
+    check('and shows the two answers', JSON.stringify(now.agents.forgetButtons) === '["Yes, forget them","Keep them"]', JSON.stringify(now.agents.forgetButtons));
+    await pressIn('st-forget-yes');
+    check('Yes, forget them calls forgetDevices once', (await calls()).forgot === 1, JSON.stringify(await calls()));
+    now = await look();
+    check('while the room waits the button reads Stop waiting', now.agents.forgetNote === 'Asking the bridge. One moment.' && JSON.stringify(now.agents.forgetButtons) === '["Stop waiting"]', JSON.stringify(now.agents));
+    await pressIn('st-forget');
+    now = await look();
+    check('Stop waiting says that the bridge did not answer', now.agents.forgetNote === 'The bridge did not answer, so it is not known whether the devices were forgotten. If the bridge window shows a new pairing code, they were.' && JSON.stringify(now.agents.forgetButtons) === '["Forget all devices"]' && (await calls()).forgot === 1, JSON.stringify([now.agents, await calls()]));
+    await page.evaluate(() => window.room._test.settings.forgetAnswer(true));
+    check('the answer shows that all devices are forgotten', (await look()).agents.forgetNote === 'All devices are forgotten. To pair again, type the new code from the bridge window.', (await look()).agents.forgetNote);
+
+    await pressIn('st-forget');
+    await pressIn('st-forget-yes', { hold: 800 });
+    check('a trigger held 800 ms on Yes calls forgetDevices once more, not twice', (await calls()).forgot === 2, JSON.stringify(await calls()));
+    check('no page errors', errors.length === 0, errors.slice(0, 5).join(' | '));
     return browser;
   },
 
