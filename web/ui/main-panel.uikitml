@@ -129,6 +129,9 @@
     <span id="title" class="title">Claude room</span>
     <div class="head-right">
       <span id="status" class="status">Not connected</span>
+      <div id="open-rooms" class="settings-btn">
+        <span id="open-rooms-text" class="settings-text">Rooms</span>
+      </div>
       <div id="face-me" class="settings-btn">
         <span id="face-me-text" class="settings-text">Face me</span>
       </div>
