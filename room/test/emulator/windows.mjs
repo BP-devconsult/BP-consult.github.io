@@ -5,11 +5,12 @@
 //            after a reload, also in VR, where nothing is moved
 //   faceme   the chat's Face me button turns and tilts the window to the head over 0.4 s, the bar stays; never edge-on;
 //            a hand that holds the bar wins
+//   floor    a bar or the orb that is pulled down stops 0.15 m above the floor, the panel stays above its bar, and the place is kept
 //   bring    the Settings window's Bring the chat here button brings a far window 1.2 m in front of the person
 //   rescue   a kept place behind the person or too close is brought in front at the start of a session, once, with a notice;
 //            a kept place in reach stays; a kept place that is broken is no place
 import { openBrowser, loadRoom, enterVR, controllers, runModes, check, sleep, aim, place, chatText } from './harness.mjs';
-import { TILT_LIMIT, faceMeAngles } from '../../src/windows/pose.js';
+import { FLOOR_CLEARANCE_M, TILT_LIMIT, faceMeAngles } from '../../src/windows/pose.js';
 
 const deg = (rad) => (rad * 180) / Math.PI;
 const AWAY = [-0.6, 0.8, -0.2];
@@ -100,6 +101,69 @@ const modes = {
     const inVr = await pose();
     check('in VR one second later the pose is still the same', Math.abs(deg(inVr.pitch - flat.pitch)) <= 0.5 && Math.abs(deg(inVr.yaw - flat.yaw)) <= 0.5 && Math.hypot(...sub(inVr.position, flat.position)) <= 0.005, JSON.stringify([inVr, flat]));
     check('and the chat says nothing about moving', !/Chat moved/.test(await chatText(page)), await chatText(page));
+    check('no page errors', errors.length === 0, errors.slice(0, 5).join(' | '));
+    return browser;
+  },
+
+  async floor() {
+    const { browser, page, errors, set, pose, geometry, kept, setHead } = await enterRoom();
+    const RIGHT = [0, 1.11, -0.5];
+    const DOWN = [0, -0.89, -0.5];
+    const lower = async (from, to) => {
+      for (let i = 1; i <= 5; i++) { await place(page, 'right', from.map((v, k) => v + ((to[k] - v) * i) / 5)); await sleep(160); }
+    };
+    await place(page, 'left', AWAY);
+    await place(page, 'right', RIGHT);
+    await sleep(500);
+    await set('right', 'trigger', 1);
+    await sleep(400);
+    await lower(RIGHT, DOWN);
+    await sleep(500);
+    const low = await pose();
+    const g = await geometry();
+    check('the bar is held', g.state === 'held', g.state);
+    check('pulled 2 m down, the bar stops 0.15 m above the floor', Math.abs(low.position[1] - FLOOR_CLEARANCE_M) <= 0.005, low.position[1].toFixed(4));
+    const hang = Math.hypot(...sub(g.middle, g.bar));
+    check('the panel still hangs 0.34 m from its bar', Math.abs(hang - 0.34) <= 0.005, hang.toFixed(4));
+    check('the panel\'s middle is above its bar', g.middle[1] > g.bar[1] + 0.25, JSON.stringify([g.middle, g.bar]));
+    await lower(DOWN, RIGHT);
+    await sleep(500);
+    check('raised again, the bar follows the hand up', (await pose()).position[1] > 0.8, (await pose()).position[1].toFixed(3));
+    await lower(RIGHT, DOWN);
+    await sleep(500);
+    await set('right', 'trigger', 0);
+    await sleep(500);
+    await place(page, 'right', AWAY);
+    await sleep(400);
+    check('let go on the floor limit, the browser keeps 0.15 m', (await kept()).windows.main.position[1] === FLOOR_CLEARANCE_M, JSON.stringify(await kept()));
+
+    // A person who lies low: "Bring the chat here" ends above the floor and still faces the head.
+    await sleep(300);
+    await setHead([0, 0.4, 0.03]);
+    await sleep(300);
+    await page.evaluate(() => window.room._test.handle.bringHere());
+    await sleep(900);
+    const b = await geometry();
+    check('Bring the chat here for a low head ends 0.15 m above the floor', Math.abs(b.bar[1] - FLOOR_CLEARANCE_M) <= 0.005, b.bar[1].toFixed(4));
+    const toHead = sub(b.head, b.middle);
+    check('it still looks at the head', angleBetween(b.face, toHead) <= 3, angleBetween(b.face, toHead).toFixed(2));
+    await setHead(HEAD_START);
+    await sleep(300);
+
+    // The orb.
+    const orbAt = () => page.evaluate(() => window.room._test.world.getSceneObject('orb').position.toArray());
+    const ORB = [0.55, 1.45, -0.3];
+    const ORB_DOWN = [0.55, -0.55, -0.3];
+    await place(page, 'right', ORB);
+    await sleep(500);
+    await set('right', 'trigger', 1);
+    await sleep(400);
+    await lower(ORB, ORB_DOWN);
+    await sleep(500);
+    const orb = await orbAt();
+    check('pulled 2 m down, the orb stops 0.15 m above the floor', Math.abs(orb[1] - FLOOR_CLEARANCE_M) <= 0.005, JSON.stringify(orb));
+    await set('right', 'trigger', 0);
+    await sleep(300);
     check('no page errors', errors.length === 0, errors.slice(0, 5).join(' | '));
     return browser;
   },

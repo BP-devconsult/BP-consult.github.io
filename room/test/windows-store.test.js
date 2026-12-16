@@ -97,3 +97,19 @@ test('a pose that no window can have is not kept, and what was kept before stays
   assert.equal(savePose(store, 'main', { position: [0, 1, -1], yaw: 0, pitch: 2 }), true, 'a tilt beyond the limit is kept as the limit');
   assert.equal(loadPose(store, 'main').pitch, 1.05);
 });
+
+test('a place kept low, between the floor and 0.15 m, comes back lifted to 0.15 m, and is kept lifted', () => {
+  const store = storage();
+  store.kept.set(WINDOWS_KEY, JSON.stringify({ v: 1, windows: { main: { position: [0.3, 0.04, -1.2], yaw: 0.2, pitch: 0.1 } } }));
+  assert.deepEqual(loadPose(store, 'main'), { position: [0.3, 0.15, -1.2], yaw: 0.2, pitch: 0.1 });
+  assert.equal(savePose(store, 'main', { position: [0.3, 0.04, -1.2], yaw: 0.2, pitch: 0.1 }), true);
+  assert.deepEqual(JSON.parse(store.kept.get(WINDOWS_KEY)).windows.main.position, [0.3, 0.15, -1.2]);
+});
+
+test('a place under the floor, over 3 m or further than 10 m out is still no window place', () => {
+  const store = storage();
+  for (const position of [[0, -0.01, -1], [0, 3.01, -1], [10.01, 1, 0], [0, 1, -10.01]]) {
+    assert.equal(savePose(store, 'main', { position, yaw: 0, pitch: 0 }), false, JSON.stringify(position));
+  }
+  assert.equal(loadPose(store, 'main'), null);
+});

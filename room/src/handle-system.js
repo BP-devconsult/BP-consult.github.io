@@ -3,7 +3,7 @@ import { PanelHandle } from './room-components.js';
 import { headOf } from './head.js';
 import { GRAB_BAR_COLOURS } from './scene-assets/grab-bar.scene-asset.js';
 import { loadPose, savePose } from './windows/store.js';
-import { EASE_S, easePose, faceMeAngles, inFront, needsRescue, turn } from './windows/pose.js';
+import { EASE_S, easePose, faceMeAngles, holdInRoom, inFront, needsRescue, turn } from './windows/pose.js';
 
 const BRING_DISTANCE_M = 1.2; // how far in front of the person "Bring the chat here" puts the bar
 const BRING_DROP_M = 0.49; // and how far under their eyes: the window's middle then hangs 0.15 m under them
@@ -35,6 +35,7 @@ export class HandleSystem extends createSystem({ handles: { required: [PanelHand
     this.head = { position: [0, 0, 0], forward: [0, 0, -1] };
     this.step = { position: [0, 0, 0], yaw: 0, pitch: 0 };
     this.lifted = [0, 0, 0];
+    this.inBox = [0, 0, 0]; // a place held in the room box
     this.cleanupFuncs.push(this.queries.handles.subscribe('qualify', (entity) => this.adopt(entity)));
     for (const entity of this.queries.handles.entities) this.adopt(entity);
   }
@@ -90,12 +91,13 @@ export class HandleSystem extends createSystem({ handles: { required: [PanelHand
     return true;
   }
 
-  /** Begins an ease from the pose now to a bar at `position` turned and tilted to look at the head. */
-  start(position, head) {
+  /** Begins an ease from the pose now to a bar at `wanted` (held in the room box) turned and tilted to look at the head. */
+  start(wanted, head) {
     const from = this.pose();
+    const position = holdInRoom(wanted, [0, 0, 0]);
     const rise = [this.rise.x, this.rise.y, this.rise.z];
     const angles = faceMeAngles(position, rise, head.position);
-    this.ease = { from, to: { position: [position[0], position[1], position[2]], yaw: angles.yaw, pitch: angles.pitch }, elapsed: 0 };
+    this.ease = { from, to: { position, yaw: angles.yaw, pitch: angles.pitch }, elapsed: 0 };
   }
 
   /** The caller tells that a session began: once, a little later, the chat is brought back if it is out of reach. */
@@ -111,8 +113,10 @@ export class HandleSystem extends createSystem({ handles: { required: [PanelHand
     return this.entity.hasComponent(Hovered) ? 'hover' : 'idle';
   }
 
+  /** Puts the bar at a pose; the place is held in the room box, so nothing the room does leaves the bar under the floor. */
   put(pose) {
-    this.bar.position.set(pose.position[0], pose.position[1], pose.position[2]);
+    const at = holdInRoom(pose.position, this.inBox);
+    this.bar.position.set(at[0], at[1], at[2]);
     this.bar.rotation.set(pose.pitch, pose.yaw, 0);
   }
 

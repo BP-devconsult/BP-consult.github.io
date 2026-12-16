@@ -1,7 +1,7 @@
 // The angle math of a window: tilt and its limit, "face me", and the comfort rules for putting a window somewhere.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { EASE_S, HALF_VIEW, MIN_DISTANCE_M, TILT_LIMIT, clampTilt, ease, easePose, faceMeAngles, inFront, needsRescue, turn } from '../src/windows/pose.js';
+import { EASE_S, FLOOR_CLEARANCE_M, HALF_VIEW, MIN_DISTANCE_M, ROOM_BOX, TILT_LIMIT, clampTilt, ease, easePose, faceMeAngles, holdInRoom, inFront, needsRescue, turn } from '../src/windows/pose.js';
 
 const deg = (d) => (d * Math.PI) / 180;
 const near = (a, b, by = 1e-9) => Math.abs(a - b) <= by;
@@ -146,4 +146,17 @@ test('a move goes from one pose to the other, and turns the short way round', ()
   assert.ok(near(Math.cos(end.yaw), Math.cos(to.yaw)) && near(Math.sin(end.yaw), Math.sin(to.yaw)), 'the same direction as asked for');
   const out = { position: [0, 0, 0], yaw: 0, pitch: 0 };
   assert.equal(easePose(from, to, 0.3, out), out);
+});
+
+test('the room box: a bar or the orb is never under 0.15 m, over 3 m or further than 10 m out', () => {
+  assert.equal(FLOOR_CLEARANCE_M, 0.15);
+  assert.deepEqual(ROOM_BOX, { min: [-10, 0.15, -10], max: [10, 3, 10] });
+  assert.ok(Object.isFrozen(ROOM_BOX) && Object.isFrozen(ROOM_BOX.min) && Object.isFrozen(ROOM_BOX.max));
+  assert.deepEqual(holdInRoom([0.4, 1.2, -1.3]), [0.4, 1.2, -1.3], 'a place inside stays');
+  assert.deepEqual(holdInRoom([0, -0.8, -1.5]), [0, 0.15, -1.5], 'under the floor: lifted');
+  assert.deepEqual(holdInRoom([0, 0.05, -1.5]), [0, 0.15, -1.5], 'just above the floor: lifted');
+  assert.deepEqual(holdInRoom([-25, 7, 14]), [-10, 3, 10], 'far out and high: brought to the edge');
+  const same = [3, -2, 3];
+  assert.equal(holdInRoom(same, same), same, 'the answer may be the array that was given');
+  assert.deepEqual(same, [3, 0.15, 3]);
 });

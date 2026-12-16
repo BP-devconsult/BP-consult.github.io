@@ -54,7 +54,9 @@
         "DistanceGrabbable": {
           "movementMode": "MoveFromTarget",
           "rotate": false,
-          "scale": false
+          "scale": false,
+          "translateMin": [-10, 0.15, -10],
+          "translateMax": [10, 3, 10]
         }
       }
     },
@@ -107,7 +109,9 @@
           "movementMode": "MoveFromTarget",
           "rotateMin": [-1.05, -4, 0],
           "rotateMax": [1.05, 4, 0],
-          "scale": false
+          "scale": false,
+          "translateMin": [-10, 0.15, -10],
+          "translateMax": [10, 3, 10]
         }
       }
     }

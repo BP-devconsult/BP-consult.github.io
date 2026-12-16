@@ -1,16 +1,12 @@
 // Where the person left each window, kept in the headset's browser, so that the windows stay where they were after a reload.
 // No SDK import here, so this file can be unit-tested with plain Node.
 
-import { clampTilt } from './pose.js';
+import { ROOM_BOX, clampTilt, holdInRoom } from './pose.js';
 
 /** The browser key that keeps the windows' poses. */
 export const WINDOWS_KEY = 'claudeRoomWindows';
 
 const VERSION = 1;
-/** A kept place further than this from the middle of the room (metres) is no window place. */
-const MAX_XZ_M = 10;
-/** A kept place higher than this (metres) or below the floor is no window place. */
-const MAX_Y_M = 3;
 
 /** @param {unknown} v @returns {boolean} a plain object, not an array and not null */
 function isObject(v) {
@@ -24,7 +20,9 @@ function round4(n) {
 
 /**
  * The pose tidied for keeping, or null when no window can have it: the place must be three finite numbers in
- * reach of the room, and the two angles finite numbers. The turn is brought into -π..π and the tilt into its limit.
+ * reach of the room (out past ROOM_BOX on x or z, over its top or under the floor is no place), and the two angles
+ * finite numbers. A place between the floor and ROOM_BOX's low edge is lifted to it. The turn is brought into -π..π
+ * and the tilt into its limit.
  * @param {unknown} pose a pose as it is kept: { position, yaw, pitch }
  * @returns {{ position: number[], yaw: number, pitch: number } | null}
  */
@@ -33,9 +31,10 @@ function tidy(pose) {
   const [x, y, z] = pose.position;
   const numbers = [x, y, z, pose.yaw, pose.pitch];
   if (!numbers.every((n) => typeof n === 'number' && Number.isFinite(n))) return null;
-  if (Math.abs(x) > MAX_XZ_M || Math.abs(z) > MAX_XZ_M || y < 0 || y > MAX_Y_M) return null;
+  if (x < ROOM_BOX.min[0] || x > ROOM_BOX.max[0] || z < ROOM_BOX.min[2] || z > ROOM_BOX.max[2] || y < 0 || y > ROOM_BOX.max[1]) return null;
+  const [hx, hy, hz] = holdInRoom([x, y, z]);
   const yaw = Math.atan2(Math.sin(pose.yaw), Math.cos(pose.yaw));
-  return { position: [round4(x), round4(y), round4(z)], yaw: round4(yaw), pitch: round4(clampTilt(pose.pitch)) };
+  return { position: [round4(hx), round4(hy), round4(hz)], yaw: round4(yaw), pitch: round4(clampTilt(pose.pitch)) };
 }
 
 /**

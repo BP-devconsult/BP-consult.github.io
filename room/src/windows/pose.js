@@ -9,6 +9,21 @@ export const MIN_DISTANCE_M = 0.6;
 export const HALF_VIEW = (100 * Math.PI) / 180;
 /** A move the room makes on its own takes this long (seconds). */
 export const EASE_S = 0.4;
+/** A window's grab bar (its lowest part) and the orb are never lower than this above the floor (metres): 0.15 m. */
+export const FLOOR_CLEARANCE_M = 0.15;
+/** Where a grab bar or the orb can be: 10 m out either way, from 0.15 m to 3 m high. The scene file's drag limits say the same. */
+export const ROOM_BOX = Object.freeze({ min: Object.freeze([-10, FLOOR_CLEARANCE_M, -10]), max: Object.freeze([10, 3, 10]) });
+
+/**
+ * A place held inside ROOM_BOX: each of its three numbers is brought to the nearest edge if it lies outside.
+ * @param {number[]} position the place [x, y, z] in metres
+ * @param {number[]} [out] where the answer goes; may be `position` itself
+ * @returns {number[]} out
+ */
+export function holdInRoom(position, out = [0, 0, 0]) {
+  for (let i = 0; i < 3; i++) out[i] = Math.min(ROOM_BOX.max[i], Math.max(ROOM_BOX.min[i], position[i]));
+  return out;
+}
 
 /**
  * Holds a tilt inside its limit. What is no finite number is a flat window.
