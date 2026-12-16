@@ -123,6 +123,17 @@ const modes = {
     const g = await geometry();
     check('the bar is held', g.state === 'held', g.state);
     check('pulled 2 m down, the bar stops 0.15 m above the floor', Math.abs(low.position[1] - FLOOR_CLEARANCE_M) <= 0.005, low.position[1].toFixed(4));
+    // Held at the limit with the controller still: the bar must not shake or turn.
+    const held = [];
+    for (let i = 0; i < 30; i++) { held.push(await pose()); await sleep(33); }
+    const spread = (values) => Math.max(...values) - Math.min(...values);
+    const heights = held.map((p) => p.position[1]);
+    const spreadMm = spread(heights) * 1000;
+    check('held at the limit, the bar stays within 1 mm for 30 reads', spread(heights) <= 0.001, spreadMm.toFixed(2) + ' mm');
+    const yawDeg = deg(spread(held.map((p) => p.yaw)));
+    const pitchDeg = deg(spread(held.map((p) => p.pitch)));
+    console.log(`  note  spread over 30 reads: height ${spreadMm.toFixed(2)} mm, yaw ${yawDeg.toFixed(2)} deg, pitch ${pitchDeg.toFixed(2)} deg`);
+    check('and it does not turn', yawDeg <= 0.5 && pitchDeg <= 0.5, 'yaw ' + yawDeg.toFixed(2) + ' deg, pitch ' + pitchDeg.toFixed(2) + ' deg');
     const hang = Math.hypot(...sub(g.middle, g.bar));
     check('the panel still hangs 0.34 m from its bar', Math.abs(hang - 0.34) <= 0.005, hang.toFixed(4));
     check('the panel\'s middle is above its bar', g.middle[1] > g.bar[1] + 0.25, JSON.stringify([g.middle, g.bar]));
