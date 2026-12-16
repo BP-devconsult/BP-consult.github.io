@@ -10,6 +10,7 @@
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { pieces } from '../pieces.js';
+import { TOKENS_PER_SECOND, SILENCE_SECONDS, RETRY_SILENCE_SECONDS, looped, ranIntoCap, silenceFor } from '../loop-guard.js';
 import { VOICES, voiceById, DEFAULT_VOICE } from '../voices.js';
 
 const require = createRequire(import.meta.url);
@@ -98,15 +99,33 @@ export async function createEngine(settings = {}, packages = loadPackages(), { c
   }
 
   return {
-    /** The sound may have any rate: the engine brings it to Whisper's 16 kHz itself. */
+    /**
+     * The sound may have any rate: the engine brings it to Whisper's 16 kHz itself. Each piece is heard with silence
+     * after it and 12 tokens a second allowed, because Whisper sometimes falls into a loop on a clip that ends too
+     * soon after its last word. An answer that loops is heard once more with longer silence, and when that loops
+     * too the piece gives no text (loop-guard.js). An empty piece is never handed over: it crashed the engine once.
+     */
     async hear(samples, rate) {
-      const texts = [];
-      for (const piece of pieces(samples, rate)) {
+      const once = async (piece, silenceSeconds) => {
+        const wave = new Float32Array(piece.length + Math.round(silenceFor(piece.length / rate, silenceSeconds) * rate));
+        wave.set(piece); // the rest stays zero: that is the silence
         const stream = recognizer.createStream();
-        stream.acceptWaveform({ samples: piece, sampleRate: rate });
+        stream.setOption('max_tokens_per_second', String(TOKENS_PER_SECOND));
+        stream.acceptWaveform({ samples: wave, sampleRate: rate });
         const result = await recognizer.decodeAsync(stream);
         const text = String((result && result.text) ?? '').trim();
-        if (text) texts.push(text);
+        const capped = Array.isArray(result && result.tokens) && ranIntoCap(result.tokens.length, wave.length / rate);
+        return { text, capped };
+      };
+      const texts = [];
+      for (const piece of pieces(samples, rate)) {
+        if (piece.length === 0) continue;
+        let heard = await once(piece, SILENCE_SECONDS);
+        if (looped(heard.text, heard.capped)) {
+          heard = await once(piece, RETRY_SILENCE_SECONDS);
+          if (looped(heard.text, heard.capped)) heard = { text: '' };
+        }
+        if (heard.text) texts.push(heard.text);
       }
       return texts.join(' ');
     },

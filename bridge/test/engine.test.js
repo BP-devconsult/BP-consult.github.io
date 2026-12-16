@@ -8,6 +8,7 @@ import path from 'node:path';
 import { FILES, VOICES_KEPT, createEngine, loadPackages } from '../speech/engines/sherpa.js';
 import { MODELS } from '../speech/models.js';
 import { VOICES } from '../speech/voices.js';
+import { SILENCE_SECONDS, RETRY_SILENCE_SECONDS } from '../speech/loop-guard.js';
 import { NOT_SET_UP, engineEnv, resolveEngine } from '../speech/index.js';
 
 const DIR = path.join(path.sep, 'somewhere', 'models');
@@ -17,9 +18,11 @@ const under = (file) => path.join(DIR, ...file.split('/'));
 function standIns(options = {}) {
   // Spread, not default values: a test that hands in `undefined` means it.
   const { lang, heard, sentences, pieces } = { lang: 'en-us', heard: '  Hello there. ', sentences: [[104, 105], [], [106]], pieces: [[0.1, 0.2], [0.3]], ...options };
-  const calls = { recognizer: null, tts: null, ttsConfigs: [], failing: new Set(), waves: [], decoded: 0, phonemize: [], generate: [], answers: [] };
+  const calls = { recognizer: null, tts: null, ttsConfigs: [], failing: new Set(), waves: [], options: [], decoded: 0, streams: 0, phonemize: [], generate: [], answers: [] };
   const buffers = pieces.map((p) => Float32Array.from(p));
-  const texts = Array.isArray(heard) ? [...heard] : null; // a list: one text for each piece of sound, in order
+  // A list: one answer for each decode, in order (a piece that is heard twice uses two). An answer is a text or
+  // { text, tokens }, where tokens is how many tokens the decode said (or the tokens themselves).
+  const texts = Array.isArray(heard) ? [...heard] : null;
   class GenerationConfig { constructor(options = {}) { Object.assign(this, options); } }
   const sherpa = {
     GenerationConfig,
@@ -27,8 +30,14 @@ function standIns(options = {}) {
       async createAsync(config) {
         calls.recognizer = config;
         return {
-          createStream: () => ({ acceptWaveform(wave) { calls.waves.push(wave); } }),
-          async decodeAsync() { calls.decoded++; return { text: texts ? texts.shift() : heard }; },
+          createStream: () => { calls.streams++; return { setOption(key, value) { calls.options.push([key, value]); }, acceptWaveform(wave) { calls.waves.push(wave); } }; },
+          async decodeAsync() {
+            calls.decoded++;
+            const answer = texts ? texts.shift() : heard;
+            if (answer === null || typeof answer !== 'object') return { text: answer };
+            const { text, tokens } = answer;
+            return tokens === undefined ? { text } : { text, tokens: Array.isArray(tokens) ? tokens : Array(tokens).fill('t') };
+          },
         };
       },
     },
@@ -97,7 +106,7 @@ test('hear hands over the samples with their own rate and trims the text', async
   assert.equal(await engine.hear(samples, 48000), 'Hello there.');
   assert.equal(calls.waves.length, 1);
   assert.equal(calls.waves[0].sampleRate, 48000);
-  assert.equal(calls.waves[0].samples, samples);
+  assert.deepEqual(soundOf(calls.waves[0]), samples);
   assert.equal(calls.decoded, 1);
 });
 
@@ -120,10 +129,17 @@ function sound(seconds, quiet = []) {
   for (const [from, to] of quiet) samples.fill(0, Math.round(from * RATE), Math.round(to * RATE));
   return samples;
 }
+/** The sound part of a wave: the wave less the silence the engine adds after it (which must be all zeros). */
+const soundOf = (wave, silence = SILENCE_SECONDS) => {
+  const keep = wave.samples.length - Math.round(silence * wave.sampleRate);
+  assert.ok(wave.samples.subarray(keep).every((x) => x === 0), 'the wave ends in silence');
+  return wave.samples.subarray(0, keep);
+};
 const joined = (waves) => {
-  const all = new Float32Array(waves.reduce((n, wave) => n + wave.samples.length, 0));
+  const parts = waves.map((wave) => soundOf(wave));
+  const all = new Float32Array(parts.reduce((n, part) => n + part.length, 0));
   let at = 0;
-  for (const wave of waves) { all.set(wave.samples, at); at += wave.samples.length; }
+  for (const part of parts) { all.set(part, at); at += part.length; }
   return all;
 };
 
@@ -133,7 +149,7 @@ test('sound of 25 s goes to the engine in one piece', async () => {
   const samples = sound(25);
   await engine.hear(samples, RATE);
   assert.equal(calls.waves.length, 1);
-  assert.equal(calls.waves[0].samples, samples);
+  assert.deepEqual(soundOf(calls.waves[0]), samples);
 });
 
 test('longer sound is cut where it is quiet, and the texts are joined', async () => {
@@ -143,7 +159,7 @@ test('longer sound is cut where it is quiet, and the texts are joined', async ()
   assert.equal(await engine.hear(samples, RATE), 'one two three.');
   assert.equal(calls.decoded, 2);
   assert.equal(calls.waves.length, 2);
-  const cut = calls.waves[0].samples.length / RATE;
+  const cut = soundOf(calls.waves[0]).length / RATE;
   assert.ok(cut >= 22 && cut <= 22.4, 'the cut lies in the quiet stretch: ' + cut);
   assert.deepEqual(calls.waves.map((wave) => wave.sampleRate), [RATE, RATE]);
   assert.deepEqual(joined(calls.waves), samples, 'the pieces together are the whole sound, in order');
@@ -155,7 +171,7 @@ test('sound with no quiet in it is cut all the same: no piece is longer than 25 
   const samples = sound(60);
   assert.equal(await engine.hear(samples, RATE), 'a b c');
   assert.equal(calls.waves.length, 3);
-  for (const wave of calls.waves) assert.ok(wave.samples.length <= 25 * RATE, 'a piece of ' + wave.samples.length / RATE + ' s');
+  for (const wave of calls.waves) assert.ok(soundOf(wave).length <= 25 * RATE, 'a piece of ' + soundOf(wave).length / RATE + ' s');
   assert.deepEqual(joined(calls.waves), samples);
 });
 
@@ -167,7 +183,7 @@ test('the last piece is never a scrap: at least 2 s', async () => {
   const samples = sound(25.3, [[24.7, 24.9]]);
   await engine.hear(samples, RATE);
   assert.equal(calls.waves.length, 2);
-  assert.ok(calls.waves[1].samples.length >= 2 * RATE, 'the last piece has ' + calls.waves[1].samples.length / RATE + ' s');
+  assert.ok(soundOf(calls.waves[1]).length >= 2 * RATE, 'the last piece has ' + soundOf(calls.waves[1]).length / RATE + ' s');
   assert.deepEqual(joined(calls.waves), samples);
 });
 
@@ -182,7 +198,87 @@ test('the limit is in seconds, whatever the rate', async () => {
   const engine = await createEngine({ modelsDir: DIR }, { sherpa, phonemize });
   await engine.hear(new Float32Array(26 * 48000), 48000);
   assert.equal(calls.waves.length, 2);
-  for (const wave of calls.waves) assert.ok(wave.samples.length <= 25 * 48000 && wave.samples.length >= 2 * 48000);
+  for (const wave of calls.waves) assert.ok(soundOf(wave).length <= 25 * 48000 && soundOf(wave).length >= 2 * 48000);
+});
+
+// ---- silence after the sound, and a word repeated in a loop ----
+const loop = (n = 16) => ({ text: 'Hey '.repeat(n).trim(), tokens: n });
+const zeros = (wave, seconds) => wave.samples.length === 0 || wave.samples.subarray(wave.samples.length - Math.round(seconds * wave.sampleRate)).every((x) => x === 0);
+
+test('hear adds 2.5 s of silence after each piece', async () => {
+  const { sherpa, phonemize, calls } = standIns();
+  const engine = await createEngine({ modelsDir: DIR }, { sherpa, phonemize });
+  const samples = sound(3);
+  await engine.hear(samples, RATE);
+  const wave = calls.waves[0];
+  assert.equal(wave.samples.length, samples.length + Math.round(2.5 * RATE));
+  assert.deepEqual(wave.samples.subarray(0, samples.length), samples);
+  assert.ok(wave.samples.subarray(samples.length).every((x) => x === 0));
+  assert.equal(wave.sampleRate, RATE);
+});
+
+test('hear sets 12 tokens a second on every stream', async () => {
+  const { sherpa, phonemize, calls } = standIns({ heard: ['a', 'b'] });
+  const engine = await createEngine({ modelsDir: DIR }, { sherpa, phonemize });
+  await engine.hear(sound(40, [[22, 22.4]]), RATE);
+  assert.equal(calls.streams, 2);
+  assert.deepEqual(calls.options, [['max_tokens_per_second', '12'], ['max_tokens_per_second', '12']]);
+});
+
+test('an answer that loops is heard once more with 5 s of silence, and that answer is used', async () => {
+  const { sherpa, phonemize, calls } = standIns({ heard: [loop(4), 'Hey Claude, are you there?'] });
+  const engine = await createEngine({ modelsDir: DIR }, { sherpa, phonemize });
+  const samples = sound(3);
+  assert.equal(await engine.hear(samples, RATE), 'Hey Claude, are you there?');
+  assert.equal(calls.decoded, 2);
+  assert.equal(calls.streams, 2);
+  assert.deepEqual(calls.options, [['max_tokens_per_second', '12'], ['max_tokens_per_second', '12']]);
+  assert.equal(calls.waves[1].samples.length, samples.length + 5 * RATE);
+  assert.ok(zeros(calls.waves[1], 5));
+  assert.deepEqual(soundOf(calls.waves[1], RETRY_SILENCE_SECONDS), samples);
+});
+
+test('an answer that ran into the token cap is heard once more', async () => {
+  // 3 s of sound and 2.5 s of silence is a wave of 5.5 s: a cap of 66 tokens.
+  const { sherpa, phonemize, calls } = standIns({ heard: [{ text: 'Hello there, nice to see you.', tokens: 66 }, { text: 'Hello there, nice to see you.', tokens: 9 }] });
+  const engine = await createEngine({ modelsDir: DIR }, { sherpa, phonemize });
+  assert.equal(await engine.hear(sound(3), RATE), 'Hello there, nice to see you.');
+  assert.equal(calls.decoded, 2);
+});
+
+test('two looping answers give no text for that piece, and the other piece is still heard', async () => {
+  const { sherpa, phonemize, calls } = standIns({ heard: [loop(), loop(), 'the rest'] });
+  const engine = await createEngine({ modelsDir: DIR }, { sherpa, phonemize });
+  assert.equal(await engine.hear(sound(40, [[22, 22.4]]), RATE), 'the rest');
+  assert.equal(calls.decoded, 3);
+  const alone = standIns({ heard: [loop(), loop()] });
+  const other = await createEngine({ modelsDir: DIR }, { sherpa: alone.sherpa, phonemize: alone.phonemize });
+  assert.equal(await other.hear(sound(3), RATE), '');
+  assert.equal(alone.calls.decoded, 2);
+});
+
+test('an empty piece never reaches the engine', async () => {
+  const { sherpa, phonemize, calls } = standIns();
+  const engine = await createEngine({ modelsDir: DIR }, { sherpa, phonemize });
+  assert.equal(await engine.hear(new Float32Array(0), 48000), '');
+  assert.equal(calls.streams, 0);
+  assert.equal(calls.decoded, 0);
+});
+
+test('a 25 s piece with its silence stays at 29 s or less, also on the second try', async () => {
+  const { sherpa, phonemize, calls } = standIns({ heard: [loop(), 'fine'] });
+  const engine = await createEngine({ modelsDir: DIR }, { sherpa, phonemize });
+  assert.equal(await engine.hear(sound(25), RATE), 'fine');
+  assert.equal(calls.waves.length, 2);
+  assert.equal(calls.waves[0].samples.length, 27.5 * RATE);
+  assert.equal(calls.waves[1].samples.length, 29 * RATE);
+});
+
+test('a good answer is heard once', async () => {
+  const { sherpa, phonemize, calls } = standIns({ heard: [{ text: 'Hello there.', tokens: 5 }] });
+  const engine = await createEngine({ modelsDir: DIR }, { sherpa, phonemize });
+  assert.equal(await engine.hear(sound(3), RATE), 'Hello there.');
+  assert.equal(calls.decoded, 1);
 });
 
 test('speak sends phonemes, not text', async () => {
