@@ -246,6 +246,14 @@ test('an answer that ran into the token cap is heard once more', async () => {
   assert.equal(calls.decoded, 2);
 });
 
+test('a 25 s piece whose answer has 224 tokens is heard once more', async () => {
+  // 25 s of sound and 4 s of silence is a wave of 29 s: the cap is 224 tokens.
+  const { sherpa, phonemize, calls } = standIns({ heard: [{ text: 'A long answer that never ended.', tokens: 224 }, { text: 'The real answer.', tokens: 40 }] });
+  const engine = await createEngine({ modelsDir: DIR }, { sherpa, phonemize });
+  assert.equal(await engine.hear(sound(25), RATE), 'The real answer.');
+  assert.equal(calls.decoded, 2);
+});
+
 test('two looping answers give no text for that piece, and the other piece is still heard', async () => {
   const { sherpa, phonemize, calls } = standIns({ heard: [loop(), loop(), 'the rest'] });
   const engine = await createEngine({ modelsDir: DIR }, { sherpa, phonemize });

@@ -49,6 +49,9 @@ test('ranIntoCap: only when the tokens reach the cap', () => {
   assert.equal(ranIntoCap(1.5, 3), false);
   assert.equal(ranIntoCap('36', 3), false);
   assert.equal(ranIntoCap(35, 3), true, 'one under the cap counts');
+  assert.equal(ranIntoCap(224, 27.5), true, 'a long wave has the cap of 224');
+  assert.equal(ranIntoCap(223, 27.5), true);
+  assert.equal(ranIntoCap(222, 27.5), false);
 });
 
 test('silenceFor keeps the wave at 29 s or less', () => {

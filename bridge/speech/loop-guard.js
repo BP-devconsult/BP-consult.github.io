@@ -19,11 +19,11 @@ export function tokenCap(seconds, perSecond = TOKENS_PER_SECOND) {
   return Math.min(Math.floor(seconds * perSecond), MAX_TOKENS);
 }
 
-/** True when a decode said as many tokens as it was allowed, which means it ran out without an end token. */
+/** True when a decode said the cap or one token less, which means it most likely ran out without an end token. */
 export function ranIntoCap(tokens, seconds, perSecond = TOKENS_PER_SECOND) {
   if (!Number.isInteger(tokens) || tokens < 0) return false;
   const cap = tokenCap(seconds, perSecond);
-  return cap > 0 && tokens >= cap - 1 && tokens >= Math.floor((seconds - 0.05) * perSecond);
+  return cap > 0 && tokens >= cap - 1;
 }
 
 /** The words of a text, lower case, with no punctuation: the guard below does not care about either. */
