@@ -20,9 +20,9 @@ const OTHER = 'rm_bbbbbbbbbb';
 const AGENT = { id: 'ag_aaaaaaaaaa', name: 'Ada', cwd: '', folders: [] };
 const SESSION = 'ss_aaaaaaaaaa';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(what, ms = 3000) {
+async function until(what, ms = 3000, step = 10) {
   const end = Date.now() + ms;
-  while (Date.now() < end) { const got = await what(); if (got) return got; await sleep(10); }
+  while (Date.now() < end) { const got = await what(); if (got) return got; await sleep(step); }
   return null;
 }
 const png = () => encodePng({ width: 64, height: 64, channels: 3, data: Buffer.alloc(64 * 64 * 3, 200) });
@@ -197,7 +197,9 @@ test('a file dropped in the inbox of an open room becomes an item the person mad
   assert.ok(got, 'the room was told of the item');
   assert.deepEqual([got.item.title, got.item.kind, got.item.madeBy], ['notes.md', 'markdown', { type: 'you', id: null }]);
   assert.equal(got.item.source.path, 'notes.md', 'no folder of the PC goes to the room');
-  assert.ok(fs.existsSync(path.join(inbox, 'processed', 'notes.md')));
+  // The inbox moves the file only after onFile (which tells the room) has finished, and a slower disk takes longer: wait for it.
+  const moved = await until(() => fs.existsSync(path.join(inbox, 'processed', 'notes.md')) && !fs.existsSync(path.join(inbox, 'notes.md')), 5000, 20);
+  assert.ok(moved, 'the file moved into processed/ and left the inbox');
 });
 
 test('a file of a kind the room cannot show is kept on the shelf with the no-viewer card, and one over the limit is refused in words', async (t) => {

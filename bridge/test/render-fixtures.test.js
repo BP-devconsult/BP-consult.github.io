@@ -7,6 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,10 +36,17 @@ const CASES = {
   image: [{ kind: 'image', title: 'a.png' }, smallPicture],
 };
 
+// The saved pictures depend on the fonts of the machine that drew them; env.json records its platform. On another platform
+// only the checks that do not depend on fonts run (size, not blank, kinds differ).
+const ENV_FILE = path.join(DIR, 'env.json');
+const readEnv = () => { try { return JSON.parse(fs.readFileSync(ENV_FILE, 'utf8')); } catch { return null; } };
+const pixelsComparable = () => (UPDATE ? true : readEnv()?.platform === process.platform);
+
 const exe = findChrome();
 test('drawing tests against saved pictures', { skip: exe ? false : 'No Chrome or Edge found on this machine, so the saved-picture drawing tests are skipped.' }, async (t) => {
   const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'room-fixtures-'));
   const chrome = createChrome({ exe, profileDir, log: () => {}, extraArgs: process.getuid?.() === 0 ? ['--no-sandbox'] : [] });
+  const hashes = new Map();
   try {
     for (const [name, [item, content]] of Object.entries(CASES)) {
       await t.test(name, async () => {
@@ -48,8 +56,22 @@ test('drawing tests against saved pictures', { skip: exe ? false : 'No Chrome or
         const rgb = Buffer.alloc(drawn.width * drawn.height * 3);
         for (let i = 0, j = 0; i < drawn.data.length; i += drawn.channels, j += 3) { rgb[j] = drawn.data[i]; rgb[j + 1] = drawn.data[i + 1]; rgb[j + 2] = drawn.data[i + 2]; }
         const picture = { width: drawn.width, height: drawn.height, channels: 3, data: rgb };
+        // on every platform: the picture has the expected size, is not blank, and differs from the other kinds
+        assert.deepEqual([drawn.width, drawn.height], [W, H], `${name} was not drawn at ${W} x ${H}.`);
+        assert.ok(rgb.some((b) => b !== rgb[0]), `${name} was drawn blank.`);
+        const hash = createHash('sha256').update(rgb).digest('hex');
+        assert.ok(!hashes.has(hash), `${name} was drawn the same as ${hashes.get(hash)}.`);
+        hashes.set(hash, name);
         const file = path.join(DIR, name + '.png');
-        if (UPDATE) { fs.mkdirSync(DIR, { recursive: true }); fs.writeFileSync(file, encodePng(picture)); }
+        if (UPDATE) {
+          fs.mkdirSync(DIR, { recursive: true });
+          fs.writeFileSync(file, encodePng(picture));
+          fs.writeFileSync(ENV_FILE, JSON.stringify({ platform: process.platform }, null, 2) + '\n');
+        }
+        if (!pixelsComparable()) {
+          t.diagnostic(`The saved pictures were drawn on ${readEnv()?.platform ?? 'an unknown platform'} with its fonts, so ${name} is not compared pixel for pixel on ${process.platform}.`);
+          return;
+        }
         assert.ok(fs.existsSync(file), `The saved picture ${name}.png is missing. Make it with UPDATE_RENDER_FIXTURES=1.`);
         assert.ok(fs.statSync(file).size < MAX_BYTES, `${name}.png is over 60 KB.`);
         const saved = decodePng(fs.readFileSync(file));

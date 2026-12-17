@@ -67,8 +67,11 @@ test('a data folder inside the checkout is refused, through a link and through .
     checkout,
     path.join(tmp, 'link-in', 'data'),
     `${tmp}/home/../checkout/x`,
-    `${tmp}/link-in/../x`, // built by hand: path.join would take the .. out before the link is followed
   ];
+  // Built by hand: path.join would take the .. out before the link is followed. On POSIX the link is followed first, so
+  // link-in/.. is the checkout. Windows (the OS itself, not just Node) resolves .. textually, so link-in/../x means <tmp>/x,
+  // which really is outside the checkout and is rightly accepted there; the assertion only makes sense off Windows.
+  if (process.platform !== 'win32') refused.push(`${tmp}/link-in/../x`);
   for (const dataDir of refused) {
     assert.deepEqual(findDataFolder({ dataDir, home, checkout }), { refused: INSIDE }, dataDir);
   }
