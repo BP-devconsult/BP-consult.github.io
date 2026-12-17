@@ -1,8 +1,5 @@
-// What is spoken of an agent's answer: only plain sentences, as they are written, at most about 150 words,
-// then one line that sends the person to the window for the rest. No import here, so plain Node can test it.
-
-export const SPOKEN_LIMIT = 150;
-export const REST_LINE = 'The rest is in the window.';
+// What is spoken of an agent's answer: only plain sentences, as they are written, to the end of the answer however
+// long it is. No import here, so plain Node can test it.
 
 const LINE_MARK = /^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)/;
 const END_MARK = /[.!?]["')\]”’]*/g; // a sentence end with its closing quotes or brackets
@@ -19,11 +16,25 @@ const isLongPath = (word) => /^[A-Za-z]:[\\/]/.test(word) || /^(?:~|\.\.?)\//.te
 // A link keeps its words; a sentence end inside them is glued to the next word.
 const linkText = (text) => text.replace(/([.!?]["')\]”’]*)\s+/g, `$1${GLUE}`);
 
+// What is said for words in code marks. Agents write the names of folders, files and commands that way, so leaving them
+// out would leave a hole in the sentence: names and short commands are said, a path by its last part, with spaces for
+// the dashes and underscores. Anything with the signs of real code in it is called "some code".
+const SAID_CODE = 80; // longer than this is not a name or a short command
+function codeText(inside) {
+  let t = inside.trim();
+  if (/(?:https?:\/\/|www\.)\S/.test(t)) return t; // an address: the rule for addresses comes after this one
+  if (/^(?:[A-Za-z]:[\\/]|~?[\\/]|\.\.?[\\/])/.test(t)) t = lastPart(t); // one path, also with spaces in it
+  t = t.replace(/\(\)$/, '');
+  if (!/[\p{L}\p{N}]/u.test(t)) return '';
+  if (t.length > SAID_CODE || !/^[\p{L}\p{N}\s._\-\\/:~@#+,'’]+$/u.test(t)) return 'some code';
+  return linkText(t.split(/\s+/).map(lastPart).join(' ').replace(/(^|\s)-+/g, '$1').replace(/[-_]+/g, ' ').trim());
+}
+
 // cleanLine with the glue left in, for the sentence cutter.
 function cleanGlued(s, atStart) {
   let t = String(s);
   if (atStart) t = t.replace(LINE_MARK, '');
-  t = t.replace(/`[^`]*`/g, '').replace(/`/g, '');
+  t = t.replace(/`([^`]*)`/g, (_, inside) => codeText(inside)).replace(/`/g, '');
   t = t.replace(/!?\[([^\]]*)\]\([^)]*\)/g, (_, text) => linkText(text));
   t = t.replace(/(?:https?:\/\/|www\.)\S+/g, (url) => 'the link' + (url.match(/[.,;:!?)\]"']+$/) || [''])[0]);
   t = t.split(' ').map((word) => (isLongPath(word) ? lastPart(word) : word)).join(' ');
@@ -32,7 +43,8 @@ function cleanGlued(s, atStart) {
 }
 
 /**
- * Makes one line of an answer ready to be spoken: no marks, no code, no addresses, no long paths.
+ * Makes one line of an answer ready to be spoken: no marks, no addresses, no long paths, and of code only names
+ * and short commands.
  * @param {string} s
  * @param {boolean} atStart the line's own start is in `s` (a heading, quote or list mark is removed)
  * @returns {string}
@@ -43,16 +55,14 @@ export function cleanLine(s, atStart) {
 
 /**
  * One per turn: `push` takes the next piece of the answer and gives the sentences now ready to speak; `end` gives the rest.
- * @param {{limit?: number}} [options] `limit` in words
  * @returns {{push(text: string): string[], end(): string[]}}
  */
-export function createSpoken({ limit = SPOKEN_LIMIT } = {}) {
+export function createSpoken() {
   let raw = '';        // the text not read yet
   let inCode = false;  // inside a code block
   let midLine = false; // the start of the line in `raw` was read already
   let cleaned = '';    // the cleaned text not cut into sentences yet
-  let spoken = 0;      // the words spoken
-  let stopped = false; // the limit was reached, or the answer ended
+  let ended = false;   // the answer ended
 
   // Reads one line (or the read-ready start of one) into `cleaned`.
   const read = (line, complete) => {
@@ -114,11 +124,7 @@ export function createSpoken({ limit = SPOKEN_LIMIT } = {}) {
     const out = [];
     const say = (glued) => {
       const sentence = glued.replaceAll(GLUE, ' ');
-      if (stopped || !/[A-Za-z]/.test(sentence)) return;
-      const words = sentence.split(' ').length;
-      if (spoken + words > limit) { out.push(REST_LINE); stopped = true; return; }
-      spoken += words;
-      out.push(sentence);
+      if (/[A-Za-z]/.test(sentence)) out.push(sentence);
     };
     let m;
     const ends = /[.!?]["')\]”’]*(?=\s)/g;
@@ -134,18 +140,17 @@ export function createSpoken({ limit = SPOKEN_LIMIT } = {}) {
   return {
     /** The sentences that are ready now. */
     push(text) {
-      if (stopped) return [];
+      if (ended) return [];
       raw += String(text);
       take(false);
       return cut(false);
     },
     /** The answer is complete: the sentences that are left. */
     end() {
-      if (stopped) return [];
+      if (ended) return [];
       take(true);
-      const out = cut(true);
-      stopped = true;
-      return out;
+      ended = true;
+      return cut(true);
     },
   };
 }
@@ -153,10 +158,9 @@ export function createSpoken({ limit = SPOKEN_LIMIT } = {}) {
 /**
  * All the sentences of a whole text.
  * @param {string} text
- * @param {{limit?: number}} [options]
  * @returns {string[]}
  */
-export function spokenSentences(text, options) {
-  const spoken = createSpoken(options);
+export function spokenSentences(text) {
+  const spoken = createSpoken();
   return [...spoken.push(text), ...spoken.end()];
 }

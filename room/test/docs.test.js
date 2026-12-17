@@ -122,7 +122,7 @@ test('what the headset check quotes from the room is what the room says', () => 
     assert.ok(room.includes(inCode), `the room says: ${inCode}`);
   }
   const bridge = bridgeSource();
-  for (const said of ['Stopped. Send a message to go on.', 'The rest is in the window.',
+  for (const said of ['Stopped. Send a message to go on.',
     'No agent chat is picked, so no agent got it. Pick an agent chat window, then say it again there.',
     'The agent is busy right now. Wait until it is done, or stop it, then open the folder again.',
     'The PC cannot reach the internet, so the agent cannot answer. Check the connection of the PC, then send your message again.']) {

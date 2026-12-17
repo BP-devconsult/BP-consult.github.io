@@ -46,13 +46,15 @@ const SET_FIELDS = ['name', 'model', 'permission', 'color', 'voice'];
  *   agentOfPlacement?: (roomId: string, placementId: string) => string | null | Promise<string | null>,
  *   roomList?: () => Promise<Array<{ id: string, name: string }>>,
  *   speak?: (conn: object, agentName: string, text: string) => void }} parts
- * @returns {object} the hub service, with `heard`, `talking`, `roomView`, `roomCounts` and `roomRemoved` besides
+ * @returns {object} the hub service, with `heard`, `talking`, `silenced`, `roomView`, `roomCounts` and `roomRemoved` besides
  */
 export function createAgentsService({
   out, agents, sessions, requests, permissions, folderRule, info,
   agentOfPlacement = () => null, roomList = async () => [], speak = () => {},
 }) {
-  const speakers = new Map(); // sessionId -> { spoken, lastMessageId } for the turn that is being written
+  // sessionId -> { spoken, lastMessageId, quiet } for the turn that is being written. `quiet` holds the connections that
+  // silenced the message being written: its later sentences are not spoken there, the next message is.
+  const speakers = new Map();
   const roomOfSession = (sessionId) => sessions.get(sessionId)?.roomId ?? null;
   const inRoom = (conn, sessionId) => typeof sessionId === 'string' && sessions.get(sessionId)?.roomId === conn.roomId && conn.roomId !== null;
   // The chat a connection is with counts only while its session is in the room the connection has open.
@@ -66,7 +68,7 @@ export function createAgentsService({
   });
 
   // Hands the sentences that are ready to the connections that are with that chat.
-  function say(sessionId, sentences) {
+  function say(sessionId, sentences, quiet) {
     if (sentences.length === 0) return;
     const roomId = roomOfSession(sessionId);
     if (roomId === null) return;
@@ -74,7 +76,7 @@ export function createAgentsService({
     for (const text of sentences) {
       for (const conn of withSession(roomId, sessionId)) {
         out.toConn(conn, { type: 'say', sessionId, agent: name, text });
-        speak(conn, name, text);
+        if (!quiet.has(conn)) speak(conn, name, text);
       }
     }
   }
@@ -88,12 +90,13 @@ export function createAgentsService({
         if (roomId === null) break;
         out.toRoom(roomId, { type: 'chat_delta', sessionId: event.sessionId, messageId: event.messageId, text: event.text });
         let speaker = speakers.get(event.sessionId);
-        if (!speaker) { speaker = { spoken: createSpoken(), lastMessageId: null }; speakers.set(event.sessionId, speaker); }
-        const ready = [];
-        if (speaker.lastMessageId !== null && speaker.lastMessageId !== event.messageId) ready.push(...speaker.spoken.push('\n\n'));
+        if (!speaker) { speaker = { spoken: createSpoken(), lastMessageId: null, quiet: new Set() }; speakers.set(event.sessionId, speaker); }
+        if (speaker.lastMessageId !== null && speaker.lastMessageId !== event.messageId) {
+          say(event.sessionId, speaker.spoken.push('\n\n'), speaker.quiet); // the tail of the message before
+          speaker.quiet.clear();
+        }
         speaker.lastMessageId = event.messageId;
-        ready.push(...speaker.spoken.push(event.text));
-        say(event.sessionId, ready);
+        say(event.sessionId, speaker.spoken.push(event.text), speaker.quiet);
         break;
       }
       case 'message': {
@@ -105,7 +108,7 @@ export function createAgentsService({
         const speaker = speakers.get(event.sessionId);
         speakers.delete(event.sessionId);
         // Only a turn that ended well speaks its held-back tail; after a stop or a trouble nothing more is said.
-        if (speaker && event.ok && !event.stopped) say(event.sessionId, speaker.spoken.end());
+        if (speaker && event.ok && !event.stopped) say(event.sessionId, speaker.spoken.end(), speaker.quiet);
         break;
       }
       default: break;
@@ -261,6 +264,11 @@ export function createAgentsService({
       if (!inRoom(conn, sessionId)) return;
       conn.sessionId = sessionId;
       agents.seen(sessionId);
+    },
+
+    /** The person silenced the voice: the messages being written now are not spoken to them any further. */
+    silenced(conn) {
+      for (const [sessionId, speaker] of speakers) if (inRoom(conn, sessionId)) speaker.quiet.add(conn);
     },
 
     roomView: (roomId) => agents.view(roomId),

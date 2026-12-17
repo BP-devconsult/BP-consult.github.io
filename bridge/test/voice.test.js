@@ -511,7 +511,7 @@ test('texts wait their turn, each with an id of its own', async () => {
   ]);
 });
 
-test('a long text is cut at a sentence end', () => {
+test('a long text is spoken in parts, the first up to a sentence end', async () => {
   const speech = speechLike();
   const { session } = sessionFor(speech);
   const first = 'a'.repeat(899) + '.';
@@ -519,6 +519,9 @@ test('a long text is cut at a sentence end', () => {
   const spoken = speech.calls.spoken[0].text;
   assert.equal(spoken.length, 900);
   assert.ok(spoken.endsWith('.'));
+  speech.calls.spoken[0].finish();
+  await turn();
+  assert.equal(speech.calls.spoken[1].text, 'word '.repeat(60).trim(), 'the rest follows');
 });
 
 test('a long text with no sentence end in its second half is cut at a space', () => {
@@ -532,11 +535,14 @@ test('a long text with no sentence end in its second half is cut at a space', ()
   assert.ok(text.startsWith(spoken + ' '));
 });
 
-test('one word of 1500 letters is cut at 1000', () => {
+test('one word of 1500 letters is spoken in two parts', async () => {
   const speech = speechLike();
   const { session } = sessionFor(speech);
   session.say('bridge', 'w'.repeat(1500));
   assert.equal(speech.calls.spoken[0].text, 'w'.repeat(1000));
+  speech.calls.spoken[0].finish();
+  await turn();
+  assert.deepEqual(speech.calls.spoken.map((s) => s.text.length), [1000, 500]);
 });
 
 test('spokenPart: short text is trimmed, a sentence end needs a space or the end after it', () => {

@@ -28,7 +28,7 @@ export const MIN_TALK_SECONDS = 0.25;
  * for it. The whole message is not asked: one short word in a long quiet hold would count as silence.
  */
 export const QUIET = 0.003;
-/** Only so much of a text is spoken. */
+/** The engine is given at most so much of a text at a time. A longer text is spoken in parts, one after the other. */
 export const MAX_SPOKEN_CHARS = 1000;
 /**
  * A long talk is heard while the person still talks: once this many seconds (plus the 2 s that must follow a cut) are
@@ -70,7 +70,7 @@ export function addFrame(talk, pcm) {
 }
 
 /**
- * The part of a text that is spoken: all of it, trimmed, up to MAX_SPOKEN_CHARS characters. A longer text is cut after
+ * The part of a text that is spoken first: all of it, trimmed, up to MAX_SPOKEN_CHARS characters. A longer text is cut after
  * the last sentence end (., ! or ? followed by a space or the end) within its first MAX_SPOKEN_CHARS characters when
  * that lies past the middle of them, else before the last space within them, else after MAX_SPOKEN_CHARS.
  */
@@ -273,9 +273,13 @@ export function createVoiceSession({ send, sendBinary, speech, onHeard = () => {
 
     say(agent, text) {
       if (closed) return;
-      const words = spokenPart(text);
-      if (!words || !speech.state().speak) return;
-      waiting.push({ agent: String(agent), text: words });
+      if (!speech.state().speak) return;
+      let rest = String(text ?? '').trim();
+      while (rest) {
+        const words = spokenPart(rest);
+        waiting.push({ agent: String(agent), text: words });
+        rest = rest.slice(words.length).trim();
+      }
       speakNext();
     },
 

@@ -1,15 +1,9 @@
-// What is spoken of an answer: only plain sentences, as they are written, at most about 150 words, then one line
-// that sends the person to the window for the rest.
+// What is spoken of an answer: only plain sentences, as they are written, to the end of the answer.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { REST_LINE, SPOKEN_LIMIT, cleanLine, createSpoken, spokenSentences } from '../agents/spoken.js';
+import { cleanLine, createSpoken, spokenSentences } from '../agents/spoken.js';
 
 const LONG = Array.from({ length: 20 }, (_, i) => `Sentence ${i + 1} of the long answer tells you a little more about the room.`).join(' ');
-
-test('the limit and the last line', () => {
-  assert.equal(SPOKEN_LIMIT, 150);
-  assert.equal(REST_LINE, 'The rest is in the window.');
-});
 
 test('sample 1: plain sentences are spoken as they are', () => {
   assert.deepEqual(spokenSentences('Hello. I found three files in the folder! Shall I open them?'),
@@ -39,9 +33,25 @@ test('sample 5: a table is left out', () => {
     ['Here are the results.', 'That is all.']);
 });
 
-test('sample 6: inline code is left out, and a link keeps only its words', () => {
+test('sample 6: a command in code marks is said, and a link keeps only its words', () => {
   assert.deepEqual(spokenSentences('Run `npm test` in the [bridge folder](https://example.com/x). Then wait.'),
-    ['Run in the bridge folder.', 'Then wait.']);
+    ['Run npm test in the bridge folder.', 'Then wait.']);
+});
+
+test('a name in code marks is said, so that no sentence has a hole in it', () => {
+  const said = (text) => spokenSentences(text).join(' ');
+  assert.equal(said('The folder is `agent-test-1`, and it is currently empty.'), 'The folder is agent test 1, and it is currently empty.');
+  assert.equal(said('It is the working directory for a test project under `vr-ai-interface`, and it has no Git repository yet.'),
+    'It is the working directory for a test project under vr ai interface, and it has no Git repository yet.');
+  assert.equal(said('It is in `C:\\Users\\you\\Documents\\vr-ai-interface\\agent-test-1`.'), 'It is in agent test 1.');
+  assert.equal(said('It is in `C:\\Users\\you\\My Documents\\new room\\`.'), 'It is in new room.');
+  assert.equal(said('It is under `Documents\\vr-ai-interface`.'), 'It is under vr ai interface.');
+  assert.equal(said('It is **`agent-test-1`**. Open `src/main.js`.'), 'It is agent test 1. Open main.js.');
+  assert.equal(said('Call `saveRoom()` with `max_size`.'), 'Call saveRoom with max size.');
+  assert.equal(said('Run `npm run build --silent` now.'), 'Run npm run build silent now.');
+  assert.equal(said('I changed `if (a > b) { return a; }` there.'), 'I changed some code there.');
+  assert.equal(said('It is at `https://example.com/a-b`.'), 'It is at the link.');
+  assert.equal(said('Nothing in `` or `->` here.'), 'Nothing in or here.');
 });
 
 test('sample 7: a bare address is spoken as "the link"', () => {
@@ -60,18 +70,14 @@ test('sample 9: an answer that is only code says nothing, also when the block is
   assert.deepEqual(spokenSentences('---\n42.\n'), []);
 });
 
-test('sample 10: a long answer stops before 150 words, once, with the last line', () => {
+test('sample 10: a long answer is spoken to its end', () => {
   const got = spokenSentences(LONG);
-  assert.equal(got.length, 11);
+  assert.equal(got.length, 20);
   assert.equal(got[0], 'Sentence 1 of the long answer tells you a little more about the room.');
   assert.equal(got[9], 'Sentence 10 of the long answer tells you a little more about the room.');
-  assert.equal(got[10], REST_LINE);
-  assert.ok(got.slice(0, 10).join(' ').split(' ').length <= 150);
-});
-
-test('a sentence that fills the limit exactly is spoken, one word more is not', () => {
-  assert.deepEqual(spokenSentences('One two three. Four five.', { limit: 5 }), ['One two three.', 'Four five.']);
-  assert.deepEqual(spokenSentences('One two three. Four five six.', { limit: 5 }), ['One two three.', REST_LINE]);
+  assert.equal(got.join(' '), LONG);
+  const many = Array.from({ length: 1000 }, (_, i) => `This is sentence ${i + 1}.`);
+  assert.deepEqual(spokenSentences(many.join(' ')), many);
 });
 
 test('sentences come out as soon as they are written', () => {
@@ -143,6 +149,7 @@ test('every sample is spoken the same in random pieces', () => {
     'Here are the results:\n\n| File | Size |\n| --- | --- |\n\nThat is all.',
     'Run `npm test` in the [bridge folder](https://example.com/x). Then wait.',
     'See [Hello. there](https://x.com/a) now. Then go.',
+    'The folder is `agent-test-1`. It is under `C:\\Users\\you\\vr-ai-interface`, and `a. b` is in it.',
     LONG,
   ];
   for (const text of samples) {
@@ -160,7 +167,7 @@ test('a bracket that never closes does not hold the speech back', () => {
   const early = s.push(text);
   const all = [...early, ...s.end()];
   assert.ok(all.length > 3);
-  assert.ok(all.every((sentence) => sentence.split(' ').length <= SPOKEN_LIMIT));
+  assert.ok(all.every((sentence) => sentence.split(' ').length <= 150));
   assert.ok(early.length >= 1, 'something is spoken before the answer ends');
   assert.ok(early.some((sentence) => sentence.includes('More words')), 'text past the first 200 characters is not held back');
 });
@@ -171,9 +178,10 @@ test('a code fence split across pieces is still left out', () => {
   assert.deepEqual(got, ['Here.', 'Done.']);
 });
 
-test('after the last line nothing more is spoken', () => {
-  const s = createSpoken({ limit: 3 });
-  assert.deepEqual(s.push('One two. Three four. '), ['One two.', REST_LINE]);
+test('after the end nothing more is spoken', () => {
+  const s = createSpoken();
+  assert.deepEqual(s.push('One two. Three four. '), ['One two.', 'Three four.']);
+  assert.deepEqual(s.end(), []);
   assert.deepEqual(s.push('Five. Six. '), []);
   assert.deepEqual(s.end(), []);
 });
@@ -181,6 +189,6 @@ test('after the last line nothing more is spoken', () => {
 test('cleanLine on its own', () => {
   assert.equal(cleanLine('# Title', true), 'Title');
   assert.equal(cleanLine('# Title', false), '# Title');
-  assert.equal(cleanLine('  - item `x` here  ', true), 'item here');
+  assert.equal(cleanLine('  - item `x` here  ', true), 'item x here');
   assert.equal(cleanLine('~~old~~ **new** words', true), 'old new words');
 });

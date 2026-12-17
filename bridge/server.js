@@ -305,6 +305,7 @@ for (const world of WORLDS) {
     name: 'sound',
     handle(conn, m) {
       if (m.type === 'talk_start' && typeof m.sessionId === 'string') servicesOf[conn.world].talking(conn, m.sessionId);
+      if (m.type === 'voice_stop') servicesOf[conn.world].silenced(conn);
       if (parts.get(conn.id).voice.message(m)) return;
       if (m.type === 'ping') out.toConn(conn, { type: 'pong', t: m.t });
     },

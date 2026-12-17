@@ -13,7 +13,7 @@ import { createSessionStore } from '../agents/sessions.js';
 import { createRequests, REASONS } from '../agents/requests.js';
 import { createPermissions, LEVEL_REASONS } from '../agents/permissions.js';
 import { STOPPED_LINE } from '../agents/states.js';
-import { REST_LINE, spokenSentences } from '../agents/spoken.js';
+import { spokenSentences } from '../agents/spoken.js';
 import {
   createFakeRuntime, manualTimer, SHORT_ANSWER, HELP_ANSWER, LONG_ANSWER, RISKY_ALLOWED,
 } from '../agents/fake-runtime.js';
@@ -328,7 +328,30 @@ test('what is spoken goes only to the connection with that chat', async (t) => {
   w.spoken.length = 0;
   await w.ask(a, { type: 'chat', text: 'long' });
   await w.advance(10_000);
-  assert.equal(lastOf(w.spoken)[2], REST_LINE);
+  assert.equal(w.spoken.map(([, , text]) => text).join(' '), LONG_ANSWER, 'a long answer is spoken to its end');
+});
+
+test('a silenced answer stays silent while it is still written, and the next one is spoken', async (t) => {
+  const w = setup(t);
+  await w.ready;
+  const conn = w.connect();
+  const beside = w.connect();
+  const { sessionId } = await w.start(conn);
+  beside.sessionId = sessionId;
+  await w.ask(conn, { type: 'chat', text: 'long' });
+  for (let i = 0; i < 100 && w.spoken.length === 0; i += 1) await w.advance(50);
+  const mine = () => w.spoken.filter(([id]) => id === conn.id).map(([, , text]) => text);
+  const before = mine().length;
+  assert.ok(before > 0 && before < spokenSentences(LONG_ANSWER).length, 'the answer is being written: ' + before);
+  w.service.silenced(conn);
+  await w.advance(10_000);
+  assert.equal(mine().length, before, 'nothing more of it is spoken');
+  assert.equal(w.spoken.filter(([id]) => id === beside.id).map(([, , text]) => text).join(' '), LONG_ANSWER, 'the other headset hears all of it');
+  assert.equal(of(conn, 'say').map((m) => m.text).join(' '), LONG_ANSWER, 'its text still comes');
+  w.spoken.length = 0;
+  await w.ask(conn, { type: 'chat', text: 'help' });
+  await w.advance(5_000);
+  assert.equal(mine().join(' '), spokenSentences(HELP_ANSWER).join(' '));
 });
 
 test('a lost connection leaves the agent working and the chat whole', async (t) => {
