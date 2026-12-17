@@ -36,7 +36,9 @@ function tidySize(size) {
   return [round(width, 4), round(size[1] * width / size[0], 4)];
 }
 
+// A scroll is a number of rows (lines); -1 means "the end" and is kept as it is.
 function tidyScroll(rows) {
+  if (rows === -1) return -1;
   return isNumber(rows) && rows > 0 ? round(rows, 3) : 0;
 }
 
@@ -198,6 +200,28 @@ export function createWindowModel({ now, newId }) {
     scroll(id, rows) {
       if (!records.has(id) || !isNumber(rows)) return null;
       return change(id, { scroll: tidyScroll(rows) });
+    },
+
+    /**
+     * Pins or unpins a window.
+     * @param {string} id the window
+     * @param {boolean} on whether it is pinned
+     * @returns {object|null} the placement after the change, or null for an unknown window
+     */
+    pin(id, on) {
+      if (!records.has(id) || typeof on !== 'boolean') return null;
+      return change(id, { pinned: on });
+    },
+
+    /**
+     * Sets a window's text size, a factor of the usual letters (1 is the usual).
+     * @param {string} id the window
+     * @param {number} factor above 0
+     * @returns {object|null} the placement after the change, or null
+     */
+    setTextSize(id, factor) {
+      if (!records.has(id) || !isNumber(factor) || factor <= 0) return null;
+      return change(id, { textSize: factor });
     },
 
     /**

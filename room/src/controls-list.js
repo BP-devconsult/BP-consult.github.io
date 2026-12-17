@@ -13,6 +13,13 @@ export const CONTROLS = [
   { action: 'move', controller: 'Trigger held on a grey bar: move, and turn to tilt.', hand: 'Pinch held on a grey bar: move, and turn to tilt.' },
 ];
 
+/** The voice commands of the bridge and where their buttons are (the Room page of Settings): the third group of the help card. */
+export const VOICE_LINES = Object.freeze([
+  'Hands: say "hands off" or "hands on".',
+  'Undo: say "undo that". Shelf: say "open the shelf".',
+  'For a while: say "you can close windows for the next hour".',
+]);
+
 /** The entry of CONTROLS for `action`, or undefined. */
 function find(action) {
   return CONTROLS.find((control) => control.action === action);
@@ -34,6 +41,7 @@ export function helpCard() {
   return [
     { title: 'With controllers', lines: CONTROLS.map((control) => control.controller).filter(Boolean) },
     { title: 'With hands', lines: CONTROLS.map((control) => control.hand).filter(Boolean) },
+    { title: 'By voice (buttons: Settings, Room)', lines: [...VOICE_LINES] },
   ];
 }
 

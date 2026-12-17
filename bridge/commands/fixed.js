@@ -13,11 +13,32 @@ export const COMMANDS = Object.freeze([
   command('fresh', {}, ['start fresh', 'start afresh', 'start a fresh chat']),
   command('rooms', {}, ['new room', 'a new room']),
   command('home', {}, ['go home', 'go to the home room']),
+  command('hands_off', {}, ['hands off']),
+  command('hands_on', {}, ['hands on']),
+  command('undo', {}, ['undo', 'undo that', 'undo it', 'undo the last change']),
+  command('shelf', {}, ['open the shelf', 'show the shelf', 'open shelf', 'show shelf', 'open my shelf', 'show my shelf']),
   ...['sonnet', 'haiku', 'opus'].map((k) => command('model', { model: MODEL_IDS[k] }, [`use ${k}`, `use the ${k} model`, `switch to ${k}`])),
 ]);
 
 /** The commands that answer a card: they match only their own phrases, letter for letter. */
 export const EXACT = Object.freeze(['stop', 'allow', 'deny']);
+
+/** The commands that change what agents may do, or take a change back: they match their own phrases letter for letter too. */
+export const STRICT = Object.freeze(['hands_off', 'hands_on', 'undo']);
+
+const RIGHT_WORDS = Object.freeze({ 'close windows': 'close_windows', 'open more windows': 'open_many', 'open many windows': 'open_many', 'change the space': 'change_space' });
+const NUMBER_WORDS = Object.freeze({ one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, fifteen: 15, twenty: 20, thirty: 30, forty: 40, sixty: 60 });
+
+/** The minutes of "for the next hour", "for 30 minutes", "for two hours", "for half an hour", or null when it is not a length of time. */
+function minutesOf(words) {
+  const text = words.replace(/^for (?:the next |the )?/, '');
+  if (text === 'half an hour' || text === 'half hour') return 30;
+  const m = /^(?:(an?|\d+|[a-z]+) )?(minutes?|mins?|hours?|hrs?)$/.exec(text);
+  if (!m) return null;
+  const count = m[1] === undefined || m[1] === 'a' || m[1] === 'an' ? 1 : /^\d+$/.test(m[1]) ? Number(m[1]) : NUMBER_WORDS[m[1]];
+  if (!count) return null;
+  return m[2].startsWith('h') ? count * 60 : count;
+}
 
 const FIRST_FILLER = new Set(['please', 'ok', 'okay', 'hey', 'now', 'and', 'so', 'um', 'uh']);
 const LAST_FILLER = new Set(['please', 'now', 'thanks', 'then']);
@@ -67,8 +88,13 @@ export function matchCommand(heard) {
   const h = normalizeHeard(heard);
   if (!h) return null;
   for (const { name, args, phrases } of COMMANDS) {
-    const slips = (p) => (EXACT.includes(name) ? 0 : allowedSlips(p));
+    const slips = (p) => (EXACT.includes(name) || STRICT.includes(name) ? 0 : allowedSlips(p));
     if (phrases.some((p) => distance(h, p) <= slips(p))) return { name, args: { ...args } };
+  }
+  const grant = /^you can (close windows|open more windows|open many windows|change the space) (for .+)$/.exec(h);
+  if (grant) {
+    const minutes = minutesOf(grant[2]);
+    return minutes === null ? null : { name: 'grant', args: { right: RIGHT_WORDS[grant[1]], minutes } };
   }
   const open = /^open (?:the |my )?(.+) rooms?$/.exec(h);
   if (!open) return null;

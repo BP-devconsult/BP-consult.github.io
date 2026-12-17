@@ -3,6 +3,7 @@ import { helpCard } from './controls-list.js';
 import { headOf } from './head.js';
 import { FOLDER_SLOTS, START_WORDS } from './agents/start-form.js';
 import { FOLDER_WORDS, OPEN_SLOTS } from './agents/folder-picker.js';
+import { GRANT_ROWS } from './viewer/settings-view.js';
 import { createForget, ruleRows, setupLines, RULE_ROWS, SETUP_WORDS } from './agents/setup-view.js';
 import { spaceNames } from './spaces.js';
 import { onPress } from './ui/press.js';
@@ -42,6 +43,8 @@ export class SettingsSystem extends createSystem({}) {
     this.startPageEl = el('st-start-page');
     this.startButtonEl = el('st-start');
     this.openPageEl = el('st-open-page');
+    this.roomPageEl = el('st-room-page');
+    this.roomButtonEl = el('st-room');
     this.form = null;
     this.slots = [];
     for (let i = 1; i <= SLOTS; i++) {
@@ -72,6 +75,7 @@ export class SettingsSystem extends createSystem({}) {
       onPress(el('st-help'), () => this.setPage(this.pageName === 'main' ? 'help' : 'main')),
       onPress(this.agentsButtonEl, () => this.openAgents()),
       onPress(this.startButtonEl, () => this.openStart()),
+      onPress(this.roomButtonEl, () => this.openRoom()),
       onPress(el('st-close'), () => this.close()),
     );
     // The Agents page: sign-in, models, the always-allowed rules and the two steps that forget all devices.
@@ -101,7 +105,7 @@ export class SettingsSystem extends createSystem({}) {
     );
     // The help page is filled once, from the one list of what controllers and hands do.
     const card = helpCard();
-    this.helpEl = [1, 2].map((group) => ({
+    this.helpEl = [1, 2, 3].map((group) => ({
       title: el('help-title-' + group),
       lines: Array.from({ length: HELP_LINES }, (_, k) => el(`help-${group}-${k + 1}`)),
     }));
@@ -112,9 +116,72 @@ export class SettingsSystem extends createSystem({}) {
     });
     this.showRules([], () => null);
     this.drawForget();
+    this.initRoom(el);
     this.initStart(el);
     this.initFolders(el);
     this.setPage('main');
+  }
+
+  // The room controls page: hands off, undo, the shelf, default spots and the time-limited rights.
+  initRoom(el) {
+    const press = (id, name, ...args) => onPress(el(id), () => this.actions[name] && this.actions[name](...args));
+    this.roomEls = {
+      hands: [el('st-hands'), el('st-hands-text')],
+      undo: [el('st-undo'), el('st-undo-text')],
+      shelf: [el('st-shelf'), el('st-shelf-text')],
+      where: [el('st-where'), el('st-where-text')],
+      spot: [el('st-spot'), el('st-spot-text')],
+      right: [el('st-right'), el('st-right-text')],
+      give15: [el('st-give-15'), el('st-give-15-text')],
+      give60: [el('st-give-60'), el('st-give-60-text')],
+    };
+    this.spotNoteEl = el('st-spot-note');
+    this.grantsNoteEl = el('st-grants-note');
+    this.grantEls = Array.from({ length: GRANT_ROWS }, (_, k) => {
+      const grant = { id: '', row: el('st-grant-' + (k + 1)), text: el('st-grant-text-' + (k + 1)) };
+      grant.row.setProperties({ display: 'none' });
+      this.cleanupFuncs.push(onPress(el('st-grant-end-' + (k + 1)), () => grant.id && this.actions.endGrant && this.actions.endGrant(grant.id)));
+      return grant;
+    });
+    this.cleanupFuncs.push(
+      press('st-hands', 'hands'), press('st-undo', 'undo'), press('st-shelf', 'openShelf'), press('st-where', 'toggleWhere'),
+      press('st-spot', 'saveSpot'), press('st-right', 'nextRight'), press('st-give-15', 'giveGrant', 15), press('st-give-60', 'giveGrant', 60),
+    );
+  }
+
+  /** Shows the room controls page and asks for it to be drawn. */
+  openRoom() {
+    this.setPage('room');
+    if (this.actions.controls) this.actions.controls();
+  }
+
+  /**
+   * Draws the room controls page: { hands, undo, shelf, where, spot, right?, grants: { rows, note }, give, defaults } as the view of viewer/settings-view.js.
+   * A button that cannot be used is dimmed, and one that is on is marked by its border and weight, not by color alone.
+   */
+  showControls(view) {
+    if (!this.roomEls) return;
+    const set = ([button, text], label, on, usable = true) => {
+      text.setProperties({ text: label, fontWeight: on ? ON.fontWeight : OFF.fontWeight });
+      button.setProperties({ ...(on ? ON : OFF), opacity: usable ? 1 : 0.4 });
+    };
+    set(this.roomEls.hands, view.hands.text, view.hands.on);
+    set(this.roomEls.undo, view.undo.text, false);
+    set(this.roomEls.shelf, view.shelf.text, false);
+    set(this.roomEls.where, view.where.text, view.where.on);
+    set(this.roomEls.spot, view.spot.text, false, view.spot.canSave);
+    set(this.roomEls.right, view.give.right, false);
+    set(this.roomEls.give15, view.give.fifteen, false, view.give.canGive);
+    set(this.roomEls.give60, view.give.hour, false, view.give.canGive);
+    const spotNote = view.spot.note || view.defaults;
+    this.spotNoteEl.setProperties(spotNote ? { text: spotNote, display: 'flex' } : { display: 'none' });
+    this.grantEls.forEach((grant, i) => {
+      const made = view.grants.rows[i];
+      grant.id = made ? made.id : '';
+      if (made) grant.text.setProperties({ text: made.text });
+      grant.row.setProperties({ display: made ? 'flex' : 'none' });
+    });
+    this.grantsNoteEl.setProperties(view.grants.note ? { text: view.grants.note, display: 'flex' } : { display: 'none' });
   }
 
   // The start page: the name box, four folder slots, four model slots, Start and the note.
@@ -218,7 +285,7 @@ export class SettingsSystem extends createSystem({}) {
     this.startNoteEl.setProperties(view.note ? { text: view.note, display: 'flex' } : { display: 'none' });
   }
 
-  /** Says what the window's buttons do: { space(name), bring(), useVoice(id), playVoice(id), setup(), removeRule(ruleId), forgetDevices() }. A call keeps the actions it does not name. */
+  /** Says what the window's buttons do: { space(name), bring(), useVoice(id), playVoice(id), setup(), removeRule(ruleId), forgetDevices(), and of the room controls page controls(), hands(), undo(), openShelf(), toggleWhere(), saveSpot(), nextRight(), giveGrant(minutes), endGrant(id) }. A call keeps the actions it does not name. */
   bind(actions) { Object.assign(this.actions, actions); }
 
   get shown() { return !!this.panel && this.panel.visible; }
@@ -327,6 +394,8 @@ export class SettingsSystem extends createSystem({}) {
     this.agentsPageEl.setProperties({ display: name === 'agents' ? 'flex' : 'none' });
     this.startPageEl.setProperties({ display: name === 'start' ? 'flex' : 'none' });
     this.openPageEl.setProperties({ display: name === 'folders' ? 'flex' : 'none' });
+    this.roomPageEl.setProperties({ display: name === 'room' ? 'flex' : 'none' });
+    this.roomButtonEl.setProperties({ display: name === 'main' ? 'flex' : 'none' });
     this.startButtonEl.setProperties({ display: name === 'main' ? 'flex' : 'none' });
     this.agentsButtonEl.setProperties({ display: name === 'main' ? 'flex' : 'none' });
     this.helpTextEl.setProperties({ text: name === 'main' ? 'Help' : 'Back' });

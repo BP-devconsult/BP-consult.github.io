@@ -302,3 +302,41 @@ test('a say names its session when it has one', () => {
   w.last().message({ type: 'say', agent: 'Ada', text: 'Hi.' });
   assert.deepEqual(w.calls.say, ['Ada: Done. @ss_aaaaaaaaaa', 'Ada: Hi.']);
 });
+
+test('a chat message carries what the viewer says is marked, once, and only to a bridge that speaks protocol 2', () => {
+  const w = open();
+  const selection = { itemId: 'it_aaaaaaaaaa', version: 1, kind: 'lines', lines: { from: 2, to: 3 } };
+  let marked = { focus: null, selection };
+  let spent = 0;
+  w.link.setChatContext({ get: () => marked, sent: () => { spent += 1; marked = null; } });
+  assert.equal(w.link.send({ type: 'chat', text: 'what is this?', sessionId: 'ss_aaaaaaaaaa' }), true);
+  assert.deepEqual(w.last().sent.at(-1), { type: 'chat', text: 'what is this?', sessionId: 'ss_aaaaaaaaaa', context: { focus: null, selection } });
+  assert.equal(spent, 1);
+  assert.equal(w.link.send({ type: 'chat', text: 'and now?', sessionId: 'ss_aaaaaaaaaa' }), true);
+  assert.equal(w.last().sent.at(-1).context, undefined);
+  assert.equal(spent, 1);
+  // the typed path of the page and the keyboard
+  marked = { focus: null, selection };
+  assert.equal(w.link.sendChat('typed'), true);
+  assert.deepEqual(w.last().sent.at(-1), { type: 'chat', text: 'typed', context: { focus: null, selection } });
+  assert.equal(spent, 2);
+  // a message that carries its own context keeps it and spends nothing
+  marked = { focus: null, selection };
+  w.link.send({ type: 'chat', text: 'x', context: { focus: null, selection: 'some words' } });
+  assert.equal(w.last().sent.at(-1).context.selection, 'some words');
+  assert.equal(spent, 2);
+  // a message that was not sent keeps the selection
+  const off = open({}, null);
+  off.link.setChatContext({ get: () => marked, sent: () => { spent += 1; } });
+  assert.equal(off.link.send({ type: 'chat', text: 'x' }), false);
+  assert.equal(spent, 2);
+  // an older bridge never gets a context
+  const old = open({}, OLD_READY);
+  old.link.setChatContext({ get: () => marked, sent: () => { spent += 1; } });
+  old.link.sendChat('hello');
+  assert.deepEqual(old.last().sent.at(-1), { type: 'chat', text: 'hello' });
+  // a hook that throws does not break the chat
+  const bad = open();
+  bad.link.setChatContext({ get: () => { throw new Error('boom'); }, sent: () => {} });
+  assert.equal(bad.link.sendChat('still works'), true);
+});

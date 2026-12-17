@@ -3,6 +3,9 @@
 // asks for by a trigger word (see TRIGGERS). Time comes from a timer that a test can move by hand.
 import { answerMeaning, checkStartOptions } from './runtime.js';
 
+const TOOL_CALL = /^(tool|tools)(?:\s+([\s\S]*))?$/i;
+const NO = 'The person said no, so nothing was changed.';
+
 /** The time a manual timer starts at. */
 export const START_MS = Date.parse('2026-12-16T12:00:00.000Z');
 /** From a send or an answer to the first piece of the reply. */
@@ -56,7 +59,7 @@ export function manualTimer(startMs = START_MS) {
   };
 }
 
-/** The words a person sends to make the stand-in show something. */
+/** The words a person sends to make the stand-in show something. Besides these: "tool NAME {json}" and "tools [{ name, input }]" make it call the room tools it was given. */
 export const TRIGGERS = Object.freeze(['help', 'long', 'code', 'approve', 'risky', 'question', 'forever', 'remember', 'which model', 'signed out', 'offline', 'limit', 'crash']);
 
 export const SHORT_ANSWER = 'I am the stand-in agent, and I heard you. Type help to see what I can show you.';
@@ -93,6 +96,7 @@ export function createFakeRuntime({ timer = realTimer, memory = new Map() } = {}
       const problem = checkStartOptions(options);
       if (problem !== null) throw new TypeError(problem);
       const { on } = options;
+      const tools = Array.isArray(options.tools) ? options.tools : [];
       const sessionId = options.resume ?? `fake-session-${memory.size + 1}`;
       if (!memory.has(sessionId)) memory.set(sessionId, []);
       let model = options.model;
@@ -121,6 +125,46 @@ export function createFakeRuntime({ timer = realTimer, memory = new Map() } = {}
         const whole = t.written.join('');
         t.written = [];
         call('message', whole);
+        return true;
+      };
+
+      // Says one whole message at once (the answer of a tool).
+      const whole = (t, text) => { t.deltas += 1; call('delta', text); call('message', text); };
+
+      // The tool step: "tool NAME {json}" calls one room tool, "tools [{ name, input }, ...]" calls several one after the other.
+      // Each answer is one message. A tool that asks first puts its card to the person; the answer of a refusal or a failure is said, never thrown.
+      const useTools = async (t, kind, rest) => {
+        let calls;
+        if (kind === 'tool') {
+          const at = rest.search(/\s|$/);
+          calls = [{ name: rest.slice(0, at), raw: rest.slice(at).trim() }];
+        } else {
+          try { calls = JSON.parse(rest); if (!Array.isArray(calls)) throw new Error('list'); } catch { whole(t, 'I could not read the list of tools. It must be a JSON list.'); return true; }
+          calls = calls.map((c) => ({ name: String(c?.name ?? ''), value: c?.input ?? {} }));
+        }
+        for (const c of calls) {
+          if (t.over) return false;
+          const found = tools.find((x) => x.name === c.name);
+          if (!found) { whole(t, `I have no tool named ${c.name}.`); continue; }
+          let input = c.value;
+          if (input === undefined) {
+            try { input = c.raw === '' ? {} : JSON.parse(c.raw); } catch { whole(t, `I could not read the input of ${c.name}. It must be JSON.`); continue; }
+          }
+          try {
+            if (found.askFirst) {
+              const card = await found.card(input);
+              if (typeof card === 'string') { whole(t, `${c.name}: ${card}`); continue; }
+              const reply = await ask(t, { kind: 'ask_first', tool: c.name, summary: card.summary, detail: card.detail, risky: false, choices: [] });
+              if (reply === null) return false;
+              if (!reply.meaning || !reply.meaning.allow) { whole(t, `${c.name}: ${reply.meaning && reply.meaning.text ? `The person said no and wrote: ${reply.meaning.text}` : NO}`); continue; }
+            }
+            const answer = await found.run(input);
+            if (t.over) return false;
+            whole(t, `${c.name} answered: ${answer !== null && typeof answer === 'object' ? answer.text : String(answer)}`);
+          } catch (error) {
+            whole(t, `${c.name} failed: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
         return true;
       };
 
@@ -163,6 +207,8 @@ export function createFakeRuntime({ timer = realTimer, memory = new Map() } = {}
           if (t.over) return false;
           return write(t, allow ? allowed : (words ? `${denied} You told me: ${words}` : denied));
         };
+        const calling = TOOL_CALL.exec(t.text.trim().split('\n')[0]);
+        if (calling) return useTools(t, calling[1].toLowerCase(), (calling[2] ?? '').trim());
         switch (key) {
           case 'help': return write(t, HELP_ANSWER);
           case 'long': return write(t, LONG_ANSWER);
@@ -206,7 +252,7 @@ export function createFakeRuntime({ timer = realTimer, memory = new Map() } = {}
         const text = queue.shift();
         const t = { text, over: false, cancels: new Set(), written: [], deltas: 0, controller: null, trouble: false };
         turn = t;
-        const key = text.trim().toLowerCase().replace(/[.!?]+$/, '').trim();
+        const key = text.trim().split('\n')[0].toLowerCase().replace(/[.!?]+$/, '').trim(); // the first line: the room may add lines under the words (the window looked at, a selection)
         script(t, key, [...memory.get(sessionId)]).then((completed) => { if (completed && !t.over) finish(t, !t.trouble, false, text); });
       };
 

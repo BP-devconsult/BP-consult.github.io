@@ -143,3 +143,27 @@ test('calls run one after the other', async (t) => {
   assert.equal(answers.length, 5);
   assert.deepEqual(s.read().devices.map((d) => d.name), ['Quest 1', 'Quest 2', 'Quest 3', 'Quest 4', 'Quest 5']);
 });
+
+// ---- I-8: a tile fetch calls hello for every tile; it must not rewrite the file each time ----
+test('hello writes lastSeenAt at most once a minute, and a write that fails does not turn a good token away', async (t) => {
+  const s = setup(t);
+  const { token } = await s.devices.pair({ kind: 'headset', name: 'Quest' });
+  const mtime = () => fs.statSync(s.file).mtimeMs;
+  fs.utimesSync(s.file, 1, 1); // an old stamp, so that any write shows
+  s.clock.ms += 30 * 1000;
+  const first = await s.devices.hello(token);
+  assert.equal(first.id, 'dv_aaaaaaaaaa');
+  assert.equal(mtime(), 1000, 'no write within a minute');
+  assert.equal(s.read().devices[0].lastSeenAt, '2026-12-16T02:00:00.000Z');
+  s.clock.ms += 31 * 1000;
+  await s.devices.hello(token);
+  assert.ok(mtime() > 1000, 'a write after a minute');
+  assert.equal(s.read().devices[0].lastSeenAt, '2026-12-16T02:01:01.000Z');
+  // a file the antivirus holds: the rename fails, the token is still good
+  const lock = { on: false };
+  const held = setup(t, { io: { fs: { ...fs.promises, rename: async (...a) => { if (lock.on) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); return fs.promises.rename(...a); } } } });
+  const again = await held.devices.pair({ kind: 'headset', name: 'Quest' });
+  held.clock.ms += 120 * 1000;
+  lock.on = true;
+  assert.equal((await held.devices.hello(again.token)).id, 'dv_aaaaaaaaaa');
+});

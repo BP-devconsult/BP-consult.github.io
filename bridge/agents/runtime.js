@@ -17,9 +17,10 @@
 //
 // tools: each room tool is exactly { name, description, input, askFirst, card, run }. name matches /^[a-z][a-z_]*$/ and no
 //   two are alike; description is a non-empty text; input is a plain object whose every value is one of TOOL_INPUT_KINDS
-//   (a text, a yes or no, a list of texts; a trailing ? means it may be left out); askFirst is a boolean;
+//   (a text, a yes or no, a list of texts, a number, a list of numbers, or anything; a trailing ? means it may be left out); askFirst is a boolean;
 //   card(input) answers { summary, detail } for the card an ask_first request shows, or a text that refuses the call
-//   without asking; run(input) answers the text that goes back to the agent (a rejection goes back as a failed call).
+//   without asking; run(input) answers the text that goes back to the agent (a rejection goes back as a failed call), or
+//   { text, image: { mime, base64 } } when a picture goes back with it. An answer may also hold lead (a text): a block of its own ahead of text.
 //   The stand-in runtime takes them and ignores them. A tool with `askFirst` is asked through `request` with
 //   `kind: 'ask_first'` at every permission level, and runs only after an allow.
 //
@@ -74,7 +75,7 @@ export const REQUEST_SHAPE = fields({
 });
 
 /** The kinds of value a room tool's input may name: a text, a yes or no, a list of texts; ? means it may be left out. */
-export const TOOL_INPUT_KINDS = Object.freeze(['text', 'text?', 'flag', 'flag?', 'texts', 'texts?']);
+export const TOOL_INPUT_KINDS = Object.freeze(['text', 'text?', 'flag', 'flag?', 'texts', 'texts?', 'number', 'number?', 'list', 'list?', 'any', 'any?']);
 
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isText = (v) => typeof v === 'string' && v.length > 0;

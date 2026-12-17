@@ -1,7 +1,7 @@
 // The one list of what controllers and hands do: the buttons and the help card are both made from it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CONTROLS, HOW_TO, buttonsFor, helpCard } from '../src/controls-list.js';
+import { CONTROLS, HOW_TO, VOICE_LINES, buttonsFor, helpCard } from '../src/controls-list.js';
 
 const LETTER = { 'a-button': 'A', 'b-button': 'B', 'x-button': 'X', 'y-button': 'Y' };
 const by = (action) => CONTROLS.find((control) => control.action === action);
@@ -32,6 +32,7 @@ test('the help card is made from the list: one group for the controllers, one fo
   assert.deepEqual(helpCard(), [
     { title: 'With controllers', lines: CONTROLS.map((control) => control.controller) },
     { title: 'With hands', lines: CONTROLS.filter((control) => control.hand).map((control) => control.hand) },
+    { title: 'By voice (buttons: Settings, Room)', lines: [...VOICE_LINES] },
   ]);
   assert.deepEqual(helpCard()[0].lines, [
     'A or X: hold and talk.',
@@ -46,6 +47,12 @@ test('the help card is made from the list: one group for the controllers, one fo
     'Thumb and index finger: pinch to press what you point at.',
     'Pinch held on a grey bar: move, and turn to tilt.',
   ]);
+});
+
+test('the voice commands of stage 3A.2 are on the card, in plain words', () => {
+  const text = VOICE_LINES.join(' ');
+  for (const phrase of ['hands off', 'hands on', 'undo that', 'open the shelf', 'you can close windows for the next hour']) assert.ok(text.includes('"' + phrase), phrase);
+  assert.match(helpCard()[2].title, /Settings, Room/);
 });
 
 test('the card fits its window: five lines a group at most, sixty characters a line at most, every line a sentence', () => {

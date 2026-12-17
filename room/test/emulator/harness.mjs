@@ -60,6 +60,8 @@ export async function startBridge(options = bridgeOptions) {
   const file = path.join(tempFolder('room-bridge-'), 'config.json');
   fs.writeFileSync(file, JSON.stringify({ port: PORT, host: '127.0.0.1', dataDir: tempFolder('room-data-'), ...options.config }));
   env.BRIDGE_CONFIG = file;
+  // The bridge's own Chrome (it draws the pages of items) cannot start as root without --no-sandbox, as in a cloud container.
+  if (!env.BRIDGE_CHROME_ARGS && process.getuid?.() === 0) env.BRIDGE_CHROME_ARGS = '--no-sandbox';
   bridge = spawn(process.execPath, ['server.js'], { cwd: path.join(repoRoot, 'bridge'), stdio: ['ignore', 'pipe', 'pipe'], env });
   const keep = (b) => { bridgeLog.push(String(b)); if (bridgeLog.length > 200) bridgeLog.shift(); };
   bridge.stdout.on('data', keep); bridge.stderr.on('data', keep);
@@ -71,7 +73,16 @@ export function pairingCode() {
   const all = bridgeLog.join('').match(/Pairing code: ([A-Z0-9]{8})/g);
   return all ? all[all.length - 1].slice(-8) : null;
 }
-export function stopBridge() { if (bridge) { bridge.kill(); bridge = null; } }
+let bridgeEnded = Promise.resolve();
+export function stopBridge() {
+  if (bridge) {
+    const ending = bridge;
+    bridgeEnded = new Promise((resolve) => { ending.once('exit', resolve); setTimeout(resolve, 8000).unref?.(); });
+    bridge.kill();
+    bridge = null;
+  }
+  return bridgeEnded; // resolves when the bridge has ended (it stops its own Chrome first)
+}
 
 const iwerSource = fs.readFileSync(path.join(here, '..', '..', 'node_modules', 'iwer', 'build', 'iwer.min.js'), 'utf8');
 
@@ -321,6 +332,7 @@ export async function runModes(title, modes, bridgeOptions = {}) {
 
 export async function finish() {
   stopBridge();
+  await bridgeEnded; // the bridge stops its own Chrome first; its profile folder is removed after that
   await cleanUp();
   const bad = failed();
   console.log(bad.length ? `\nFAILED: ${bad.length} check(s): ${bad.join('; ')}` : '\nPASS');

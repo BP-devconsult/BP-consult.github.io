@@ -13,6 +13,7 @@ export const DEVICES_FILE = 'devices.json';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NAME_MAX = 60;
+const SEEN_EVERY_MS = 60 * 1000;
 
 /**
  * The fingerprint of a token: its SHA-256 as 64 lowercase hex characters.
@@ -87,8 +88,13 @@ export function createDevices({ dir, tokenDays, now = Date.now, newToken, newDev
         const hash = fingerprint(token);
         const device = devices.find((entry) => entry.tokenHash === hash);
         if (!device) return null;
-        device.lastSeenAt = nowTime(new Date(now()));
-        await save(devices);
+        // Every tile of a page asks here: the time last seen is written at most once a minute, and a write that fails (a file held by
+        // another program) does not turn a good token away.
+        const at = now();
+        if (!(at - Date.parse(device.lastSeenAt) < SEEN_EVERY_MS)) {
+          device.lastSeenAt = nowTime(new Date(at));
+          try { await save(devices); } catch { /* the pairing is still good; the time is written next time */ }
+        }
         return { ...device };
       });
     },

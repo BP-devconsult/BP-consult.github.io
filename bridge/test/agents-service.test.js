@@ -18,6 +18,7 @@ import {
   createFakeRuntime, manualTimer, SHORT_ANSWER, HELP_ANSWER, LONG_ANSWER, RISKY_ALLOWED,
 } from '../agents/fake-runtime.js';
 import { createHub } from '../hub.js';
+import { createItemsService } from '../items/service.js';
 import { RECORDS } from '../../shared/protocol.js';
 import { check } from '../../shared/shape.js';
 
@@ -54,6 +55,8 @@ function setup(t, over = {}) {
     agentOfPlacement: (roomId, placementId) => placements.get(placementId) ?? null,
     roomList: async () => world.roomNames,
     speak: (conn, agent, text) => spoken.push([conn.id, agent, text]),
+    ...(over.agentText ? { agentText: over.agentText } : {}),
+    ...(over.person ? { person: over.person } : {}),
   });
   const inflight = [];
   hub.use('tryout', { ...service, handle(conn, message) { const p = service.handle(conn, message); inflight.push(p); return p; } });
@@ -529,4 +532,83 @@ test('after a stop nothing more is spoken', async (t) => {
   await w.advance(5_000);
   assert.ok(of(a, 'chat_message').some((m) => m.message.text === STOPPED_LINE));
   assert.equal(w.spoken.length, said);
+});
+
+test('an agent gets the words with what the person looks at; the chat shows only what was said', async (t) => {
+  const w = setup(t, { agentText: async (message, conn) => `${message.text} [looking at ${conn.roomId}]` });
+  await w.ready;
+  const conn = w.connect();
+  await w.start(conn);
+  const handed = [];
+  const send = w.agents.send.bind(w.agents);
+  w.agents.send = (o) => { handed.push(o); return send(o); };
+  await w.ask(conn, { type: 'chat', text: 'close this' });
+  assert.equal(handed[0].text, 'close this');
+  assert.equal(handed[0].forAgent, `close this [looking at ${ROOM}]`);
+  await w.heard(conn, 'make it bigger');
+  assert.equal(handed[1].forAgent, `make it bigger [looking at ${ROOM}]`);
+  assert.equal(handed[1].text, 'make it bigger');
+});
+
+test('agentText is told which agent the words go to, so a private item of another agent can be left out', async (t) => {
+  const asked = [];
+  const w = setup(t, { agentText: async (message, conn, agentId) => { asked.push(agentId); return message.text; } });
+  await w.ready;
+  const conn = w.connect();
+  await w.start(conn);
+  await w.ask(conn, { type: 'chat', text: 'close this' });
+  assert.equal(asked.length, 1);
+  assert.match(asked[0], /^ag_[a-z0-9]{10}$/);
+});
+
+test('focus has one owner in the hub: the items service takes the type and hands it to the agents service, which keeps its behavior', async (t) => {
+  const w = setup(t);
+  await w.ready;
+  const { agentId, sessionId } = await w.start(w.connect());
+  w.placements.set(PLACE, agentId);
+  const hub = createHub();
+  const kept = [];
+  const items = createItemsService({ send: () => {}, itemsOf: () => ({ get: async () => null }), placements: { load: async () => [] }, prefs: { get: () => ({}) },
+    onFocus: (conn, message) => w.service.handle(conn, message) });
+  const given = { ...w.service, types: w.service.types.filter((type) => type !== 'focus') };
+  hub.use('tryout', given);
+  hub.use('tryout', items); // no "already has a service" error: only one of them names focus
+  const conn = hub.connect({ device: { id: 'dv_bbbbbbbbbb', kind: 'headset', name: '' }, world: 'tryout', send: (m) => kept.push(m) });
+  conn.roomId = ROOM;
+  hub.message(conn, { type: 'focus', placementId: PLACE });
+  await w.settle();
+  assert.equal(conn.sessionId, sessionId, 'the agents service still picks the chat of the window looked at');
+  assert.equal(items.focusOf(conn), PLACE, 'and the items service still keeps the window for chat context');
+});
+
+test('3A.2 voice commands: hands, undo, grants and the shelf', async (t) => {
+  const taken = [];
+  const person = { handle: async (conn, message) => { taken.push(message); } };
+  const w = setup(t, { person });
+  await w.ready;
+  const conn = w.connect();
+  await w.heard(conn, 'hands off');
+  await w.heard(conn, 'hands on');
+  await w.heard(conn, 'undo that');
+  assert.deepEqual(taken, [{ type: 'hands', off: true }, { type: 'hands', off: false }, { type: 'undo' }]);
+  assert.match(of(conn, 'show_text')[0].body, /Hands are off/);
+  assert.match(of(conn, 'show_text')[1].body, /Hands are on/);
+  await w.heard(conn, 'show the shelf');
+  assert.deepEqual(lastOf(of(conn, 'command')), { type: 'command', name: 'shelf_open', args: {} });
+  // a grant needs the chat the person is with: with none, the person is told, as for any message
+  taken.length = 0;
+  await w.heard(conn, 'you can close windows for the next hour');
+  assert.deepEqual(taken, []);
+  assert.match(lastOf(of(conn, 'say')).text, /No agent chat is picked/);
+  const { agentId } = await w.start(conn);
+  await w.heard(conn, 'you can close windows for the next 30 minutes');
+  assert.deepEqual(taken, [{ type: 'grant', agentId, right: 'close_windows', minutes: 30 }]);
+});
+
+test('3A.2 voice commands without a person part go to the chat as words', async (t) => {
+  const w = setup(t);
+  await w.ready;
+  const conn = w.connect();
+  await w.heard(conn, 'hands off');
+  assert.match(lastOf(of(conn, 'say')).text, /^I heard: hands off\./);
 });

@@ -14,6 +14,9 @@ export const NO_AGENTS = Object.freeze({
   roomCounts: () => ({ agents: 0, waiting: 0, working: 0 }),
 });
 
+/** What the service uses until a viewer is handed in: no items, nothing to start or stop. */
+export const NO_VIEWER = Object.freeze({ items: async () => [], opened: () => {}, left: () => {} });
+
 /** The refusals of this service, as the person reads them. */
 export const SAY = Object.freeze({
   notOpen: 'The bridge could not open that room. Try again, and restart the bridge on the PC if it keeps happening.',
@@ -23,12 +26,13 @@ export const SAY = Object.freeze({
 
 /**
  * Makes the rooms service.
- * @param {{ out: object, rooms: object, placements: object, prefs: object, agents?: object, log?: (line: string) => void }} options
+ * @param {{ out: object, rooms: object, placements: object, prefs: object, agents?: object, viewer?: object, log?: (line: string) => void }} options
  *   out is `hub.outFor(world)`; rooms, placements and prefs are the stores of the same world; agents is the agents
- *   service's `{ roomView, roomCounts, roomRemoved? }`
+ *   service's `{ roomView, roomCounts, roomRemoved? }`; viewer is `{ items(roomId), opened(roomId), left(roomId) }`: the
+ *   items of a room for `room_state`, and the news that a room is open on some connection or that its last connection left it
  * @returns {{ types: readonly string[], handle: Function, stop: () => void }}
  */
-export function createRoomsService({ out, rooms, placements, prefs, agents = NO_AGENTS, log = () => {} }) {
+export function createRoomsService({ out, rooms, placements, prefs, agents = NO_AGENTS, viewer = NO_VIEWER, log = () => {} }) {
   const stopHearing = prefs.onChange((preferences) => out.toAll({ type: 'prefs', preferences }));
 
   /** Sends the answer; an answer that is held back is replaced by a refusal, so every ask is answered. */
@@ -41,6 +45,11 @@ export function createRoomsService({ out, rooms, placements, prefs, agents = NO_
     ? answer(conn, rid, { type: 'ok', rid, result: { room: result.room } })
     : refuse(conn, rid, result.reason));
   const others = (conn, roomId) => out.inRoom(roomId).filter((other) => other !== conn);
+  /** The viewer is told that a room lost a connection; it hears `left` only when no other connection is in the room. */
+  const leave = (conn, roomId) => {
+    if (typeof roomId !== 'string' || others(conn, roomId).length > 0) return;
+    try { Promise.resolve(viewer.left(roomId)).catch(() => log('The items of a room could not be closed.')); } catch { log('The items of a room could not be closed.'); }
+  };
 
   const handlers = {
     async rooms_list(conn, m) {
@@ -55,10 +64,19 @@ export function createRoomsService({ out, rooms, placements, prefs, agents = NO_
       const touched = await rooms.touch(m.roomId);
       if (!touched.ok) return refuse(conn, m.rid, touched.reason);
       const list = await placements.load(m.roomId);
+      let items = [];
+      try {
+        items = await viewer.items(m.roomId);
+        await viewer.opened(m.roomId);
+      } catch {
+        log('The items of a room could not be read.');
+      }
+      const before = conn.roomId;
       conn.roomId = m.roomId;
+      if (before !== null && before !== m.roomId) leave(conn, before);
       const view = agents.roomView(m.roomId);
       answer(conn, m.rid, { type: 'room_state', rid: m.rid, room: touched.room, placements: list, sessions: view.sessions, agents: view.agents,
-        items: [], requests: view.requests, preferences: prefs.get() });
+        items, requests: view.requests, preferences: prefs.get() });
     },
 
     async room_create(conn, m) {
@@ -129,6 +147,7 @@ export function createRoomsService({ out, rooms, placements, prefs, agents = NO_
   return {
     types: ROOM_TYPES,
     handle: (conn, m) => handlers[m.type](conn, m),
+    closed: (conn) => leave(conn, conn.roomId),
     stop: stopHearing,
   };
 }

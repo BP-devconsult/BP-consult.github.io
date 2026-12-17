@@ -35,6 +35,9 @@ import { createSdkRuntime } from './agents/sdk-runtime.js';
 import { createSdkInfo, createTryoutInfo } from './agents/sdk-info.js';
 import { BRIEF } from './agents/brief.js';
 import { createRoomTools } from './agents/room-tools.js';
+import { createViewer } from './items/wiring.js';
+import { createChromeProvider, lazyChrome } from './render/provider.js';
+import { createTileRoute, createTileServe } from './render/route.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const webRoot = path.resolve(here, '..', 'web');
@@ -123,6 +126,8 @@ const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 let pairCode = null, badCodes = 0, lockedUntil = 0;
 // Paired devices last for config.tokenDays and across restarts: one store for the whole bridge, in the real data folder.
 const devices = createDevices({ dir: dataDir, tokenDays: config.tokenDays, log: worldLine('real') });
+// The Chrome or Edge that draws pages for the viewer: started with the first page, closed when the bridge stops, with a profile folder of its own.
+const chromeProvider = createChromeProvider({ dataDir, log: line });
 function newPairCode() {
   pairCode = Array.from({ length: 8 }, () => ALPHABET[crypto.randomInt(ALPHABET.length)]).join('');
   line(`\n  Pairing code: ${pairCode}  (single use; type it in the room page)\n`);
@@ -148,7 +153,14 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 function handleRequest(req, res) {
   try { answer(req, res); } catch { if (!res.headersSent) res.writeHead(400); res.end(); }
 }
+// The drawn tiles of the viewer: /api/items/<item>/v/<n>/tile/<k>.png?s=<size>&w=<width>, for a paired device (its token in the Authorization header).
+const tileRoute = createTileRoute({
+  // A device gets the tiles of the worlds it is connected to, and no other world's.
+  serve: createTileServe({ worlds: WORLDS, connectionsOf: (world) => hub.connections(world), tileServe: (world, key) => viewersOf[world]?.tileServe(key) ?? null }),
+  hello: (token) => devices.hello(token),
+});
 function answer(req, res) {
+  if (tileRoute(req, res)) return;
   const url = new URL(req.url, 'http://x');
   let p = decodeURIComponent(url.pathname);
   if (p === '/health') { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('ok'); }
@@ -246,6 +258,7 @@ for (const problem of folderRule.problems) line(problem);
 
 const roomsOf = {}; // world -> the rooms store
 const servicesOf = {}; // world -> the agents service
+const viewersOf = {}; // world -> the viewer (items, tools, drawn tiles)
 const worldParts = []; // what a stop closes, one entry for each world
 const hub = createHub({ log: line, homeRoomId: (world) => roomsOf[world].homeRoomId() });
 const parts = new Map(); // connection id -> { voice }, made when the socket opens
@@ -275,29 +288,42 @@ for (const world of WORLDS) {
       return { id: a.room.id, name: a.room.name };
     },
   };
+  let viewer; // made below, once the agents exist; the brief reads it when an agent starts
   const agents = createAgents({
     dataDir: dirW, runtime, sessions, requests, permissions, folderRule, timer: realTimer,
     defaults: { model: config.agents.model, effort: config.agents.effort },
+    // Every agent gets the room tools and the 13 viewer tools (undo is the person's and is not among them).
     brief: (agent, roomId) => ({
       text: BRIEF,
-      tools: createRoomTools({ roomId, rooms: roomTools, openRoom: async (id) => { out.toRoom(roomId, { type: 'command', name: 'room_open', args: { roomId: id } }); } }),
+      tools: [
+        ...createRoomTools({ roomId, rooms: roomTools, openRoom: async (id) => { out.toRoom(roomId, { type: 'command', name: 'room_open', args: { roomId: id } }); } }),
+        ...viewer.toolsFor(agent, roomId),
+      ],
     }),
     roomOf: (id) => rooms.get(id),
     log: wline,
   });
   await agents.open(rooms.list().map((r) => r.id));
   const agentOfPlacement = async (roomId, placementId) => (await placements.load(roomId)).find((p) => p.id === placementId && p.what.type === 'chat')?.what.id ?? null;
+  viewer = createViewer({ out, dataDir: dirW, rooms, placements, prefs, requests, agents, sessions, folderRule,
+    chrome: lazyChrome(chromeProvider.get), onFocus: (conn, message) => service.handle(conn, message), log: wline });
+  viewersOf[world] = viewer;
+  await viewer.purgeAll(); // trashed items of 30 days or more go
   const service = createAgentsService({
     out, agents, sessions, requests, permissions, folderRule,
     info: world === 'real' ? createSdkInfo({ claudePath: config.agents.claudePath, env: process.env }) : createTryoutInfo(),
-    agentOfPlacement, roomList: async () => openList(),
+    agentOfPlacement, person: viewer.personService, roomList: async () => openList(),
     speak: (conn, agent, text) => parts.get(conn.id)?.voice.say(agent, text),
+    agentText: (message, conn, agentId) => viewer.itemsService.agentText(message, conn, agentId),
     log: wline,
   });
   servicesOf[world] = service;
-  const roomsService = createRoomsService({ out, rooms, placements, prefs, agents: service, log: wline });
-  worldParts.push({ roomsService, agents, autosave });
-  hub.use(world, service);
+  const roomsService = createRoomsService({ out, rooms, placements, prefs, agents: service, viewer: viewer.hooks, log: wline });
+  worldParts.push({ roomsService, agents, autosave, viewer });
+  // `focus` is named by the agents service and by the items service: the items service takes it and hands it on to the agents service.
+  hub.use(world, { ...service, types: service.types.filter((type) => type !== 'focus') });
+  hub.use(world, viewer.itemsService);
+  hub.use(world, viewer.personService);
   hub.use(world, roomsService);
   // Sound: talking, the voices and the ping. What was heard goes on to the agents service (see `onHeard` below).
   hub.use(world, {
@@ -360,7 +386,7 @@ wss.on('connection', (ws) => {
     conn = hub.connect({ device: { id: device.id, kind: device.kind, name: device.name }, world: worldOf(m), send });
     pairedSockets.add(ws);
     parts.set(conn.id, { voice });
-    send({ type: 'ready', protocol: PROTOCOL, roomId: hub.homeRoomId(conn.world), bridge: 'stage2c', platform: process.platform, features: ['voices'] });
+    send({ type: 'ready', protocol: PROTOCOL, roomId: hub.homeRoomId(conn.world), bridge: 'stage2c', platform: process.platform, features: ['voices', 'viewer'] });
     voiceRooms.add(tellVoice);
     tellVoice(speech.state());
     send({ type: 'show_text', title: 'Connected', body: `The bridge on your ${process.platform === 'win32' ? 'Windows PC' : 'Linux machine'} is connected. To talk to an agent, open its chat window. To start one, press New agent in Settings.` });
@@ -429,15 +455,17 @@ async function stopBridge() {
   } catch {
     ok = false;
   }
-  for (const { roomsService, agents, autosave } of worldParts) {
+  for (const { roomsService, agents, autosave, viewer } of worldParts) {
     try {
       roomsService.stop();
+      await viewer.stop();
       await agents.close();
       await autosave.flush();
     } catch {
       ok = false;
     }
   }
+  try { await chromeProvider.close(); } catch { ok = false; }
   if (!ok) line(STOP_TROUBLE);
   try { await log.flush(); } catch { ok = false; }
   process.exit(ok ? 0 : 1);

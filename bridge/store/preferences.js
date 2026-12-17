@@ -56,9 +56,10 @@ function keepNamed(list, asked) {
  *   dir is the data folder of the world
  * @returns {Promise<object>} the store: get, rules, addRule, removeRule, change, onChange
  */
-export async function openPreferences({ dir, log = () => {}, io, newRuleId, now = Date.now }) {
+export async function openPreferences({ dir, log = () => {}, io, newRuleId, newGrantId, now = Date.now }) {
   const file = path.join(dir, PREFERENCES_FILE);
   const makeRuleId = newRuleId ?? (() => 'ru_' + newId('grant').slice(3));
+  const makeGrantId = newGrantId ?? (() => newId('grant'));
   let current = fresh();
   let dirty = false;
 
@@ -128,6 +129,34 @@ export async function openPreferences({ dir, log = () => {}, io, newRuleId, now 
         if (!current.rules.some((rule) => rule.id === id)) return false;
         await commit({ ...copy(), rules: current.rules.filter((rule) => rule.id !== id) });
         return true;
+      });
+    },
+
+    /** Gives an agent a right until `until` (a time). One grant stays for each agent and right: a new one replaces the old. */
+    addGrant({ agentId, right, until }) {
+      return inTurn(async () => {
+        const next = { id: makeGrantId(), agentId, right, until };
+        if (check(next, GRANT_SHAPE) !== null) throw new TypeError('addGrant needs an agent id, a right and an end time.');
+        const kept = current.grants.filter((g) => !(g.agentId === agentId && g.right === right));
+        await commit({ ...copy(), grants: [...kept, next] });
+        return { ...next };
+      });
+    },
+
+    /** @returns {Promise<boolean>} whether a grant of that id was there */
+    removeGrant(id) {
+      return inTurn(async () => {
+        if (!current.grants.some((grant) => grant.id === id)) return false;
+        await commit({ ...copy(), grants: current.grants.filter((grant) => grant.id !== id) });
+        return true;
+      });
+    },
+
+    /** Turns "hands off" on or off. Only the person does this, so no agent tool reaches it. */
+    setHandsOff(on) {
+      return inTurn(async () => {
+        await commit({ ...copy(), handsOff: on === true });
+        return current.handsOff;
       });
     },
 

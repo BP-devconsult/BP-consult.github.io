@@ -137,6 +137,13 @@
     flex-shrink: 0;
   }
 
+  .help-title {
+    font-size: 1.8;
+  }
+  .help-line {
+    font-size: 1.5;
+    line-height: 1.25;
+  }
   .tight {
     gap: 1;
   }
@@ -176,6 +183,9 @@
       </div>
       <div id="st-agents" class="btn">
         <span id="st-agents-text" class="btn-text">Agents</span>
+      </div>
+      <div id="st-room" class="btn">
+        <span id="st-room-text" class="btn-text">Room</span>
       </div>
       <div id="st-help" class="btn">
         <span id="st-help-text" class="btn-text">Help</span>
@@ -256,19 +266,25 @@
       <span id="st-bring-text" class="btn-text">Bring the chat here</span>
     </div>
   </div>
-  <div id="st-help-page" class="page">
-    <span id="help-title-1" class="part-title">.</span>
-        <span id="help-1-1" class="line">.</span>
-        <span id="help-1-2" class="line">.</span>
-        <span id="help-1-3" class="line">.</span>
-        <span id="help-1-4" class="line">.</span>
-        <span id="help-1-5" class="line">.</span>
-    <span id="help-title-2" class="part-title">.</span>
-        <span id="help-2-1" class="line">.</span>
-        <span id="help-2-2" class="line">.</span>
-        <span id="help-2-3" class="line">.</span>
-        <span id="help-2-4" class="line">.</span>
-        <span id="help-2-5" class="line">.</span>
+  <div id="st-help-page" class="page tight">
+    <span id="help-title-1" class="part-title help-title">.</span>
+        <span id="help-1-1" class="line help-line">.</span>
+        <span id="help-1-2" class="line help-line">.</span>
+        <span id="help-1-3" class="line help-line">.</span>
+        <span id="help-1-4" class="line help-line">.</span>
+        <span id="help-1-5" class="line help-line">.</span>
+    <span id="help-title-2" class="part-title help-title">.</span>
+        <span id="help-2-1" class="line help-line">.</span>
+        <span id="help-2-2" class="line help-line">.</span>
+        <span id="help-2-3" class="line help-line">.</span>
+        <span id="help-2-4" class="line help-line">.</span>
+        <span id="help-2-5" class="line help-line">.</span>
+    <span id="help-title-3" class="part-title help-title">.</span>
+        <span id="help-3-1" class="line help-line">.</span>
+        <span id="help-3-2" class="line help-line">.</span>
+        <span id="help-3-3" class="line help-line">.</span>
+        <span id="help-3-4" class="line help-line">.</span>
+        <span id="help-3-5" class="line help-line">.</span>
   </div>
   <div id="st-start-page" class="page tight">
     <span id="st-start-title" class="part-title">Start an agent</span>
@@ -333,6 +349,53 @@
       </div>
     </div>
     <span id="st-open-note" class="note">.</span>
+  </div>
+  <div id="st-room-page" class="page tight">
+    <div class="row">
+      <div id="st-hands" class="btn pick">
+        <span id="st-hands-text" class="btn-text">.</span>
+      </div>
+      <div id="st-undo" class="btn pick">
+        <span id="st-undo-text" class="btn-text">.</span>
+      </div>
+    </div>
+    <div class="row">
+      <div id="st-shelf" class="btn pick">
+        <span id="st-shelf-text" class="btn-text">.</span>
+      </div>
+      <div id="st-where" class="btn pick">
+        <span id="st-where-text" class="btn-text">.</span>
+      </div>
+    </div>
+    <div id="st-spot" class="btn">
+      <span id="st-spot-text" class="btn-text">.</span>
+    </div>
+    <span id="st-spot-note" class="note">.</span>
+    <span id="st-grants-title" class="part-title">Agents may, for a while</span>
+    <div id="st-grant-1" class="row">
+      <span id="st-grant-text-1" class="line rule-text">.</span>
+      <div id="st-grant-end-1" class="btn">
+        <span id="st-grant-end-text-1" class="btn-text">End now</span>
+      </div>
+    </div>
+    <div id="st-grant-2" class="row">
+      <span id="st-grant-text-2" class="line rule-text">.</span>
+      <div id="st-grant-end-2" class="btn">
+        <span id="st-grant-end-text-2" class="btn-text">End now</span>
+      </div>
+    </div>
+    <span id="st-grants-note" class="note">.</span>
+    <div id="st-right" class="btn">
+      <span id="st-right-text" class="btn-text">.</span>
+    </div>
+    <div class="row">
+      <div id="st-give-15" class="btn pick">
+        <span id="st-give-15-text" class="btn-text">.</span>
+      </div>
+      <div id="st-give-60" class="btn pick">
+        <span id="st-give-60-text" class="btn-text">.</span>
+      </div>
+    </div>
   </div>
   <div id="st-agents-page" class="page tight">
     <span id="st-signin-title" class="part-title">Sign-in</span>

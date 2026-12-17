@@ -20,6 +20,10 @@ export const COMMAND_BUTTONS = Object.freeze({
   fresh: 'Start fresh on the chat window',
   rooms: 'Rooms on the chat panel, or New room in the room list',
   home: 'Open on the home room in the room list',
+  hands_off: 'Hands off on the Room page of Settings',
+  hands_on: 'Hands off on the Room page of Settings, pressed again',
+  undo: 'Undo last change on the Room page of Settings',
+  shelf: 'Open the shelf on the Room page of Settings',
   model: 'Model on the chat window',
 });
 

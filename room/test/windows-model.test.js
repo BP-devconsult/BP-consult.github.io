@@ -231,3 +231,22 @@ test('what the model hands out is a copy', () => {
   assert.deepEqual(model.get(id).pos, [0.5, 1.4, -1.2]);
   assert.equal(model.get(id).what.type, 'rooms');
 });
+
+test('a window can be pinned and given a text size, each told as a change; -1 is the end of a scroll and is kept', () => {
+  const model = makeModel();
+  const id = openId(model, 'item');
+  const told = [];
+  model.onChange((kind, what) => told.push([kind, what.pinned, what.textSize, what.scroll]));
+  assert.equal(model.pin(id, true).pinned, true);
+  assert.equal(model.pin(id, true).pinned, true); // no change, no telling
+  assert.equal(model.setTextSize(id, 1.2).textSize, 1.2);
+  assert.equal(model.scroll(id, -1).scroll, -1);
+  assert.equal(model.scroll(id, -2).scroll, 0);
+  assert.deepEqual(told.map((t) => t[0]), ['place', 'place', 'place', 'place']);
+  assert.equal(model.pin(id, 'yes'), null);
+  assert.equal(model.pin('pl_nothing', true), null);
+  assert.equal(model.setTextSize(id, 0), null);
+  assert.equal(model.setTextSize(id, NaN), null);
+  assert.equal(model.apply(record(1, { scroll: -1, pinned: true, textSize: 1.45 })), 'added');
+  assert.equal(model.get(record(1).id).scroll, -1);
+});

@@ -714,3 +714,14 @@ test('a crash while a card waits leaves no waiting card, and the room can be del
   await m.agents.roomRemoved(ROOM);
   assert.deepEqual(m.agents.view(ROOM).sessions, []);
 });
+
+test('send with forAgent shows the person\'s words and hands the agent the longer text', async (t) => {
+  const m = setup(t);
+  await m.ready;
+  const { session } = await m.begin();
+  const longer = 'hello\n\nThe person is looking at a window.';
+  await m.agents.send({ sessionId: session.id, text: 'hello', forAgent: longer });
+  await m.advance(2_000);
+  assert.deepEqual(m.rec.sent, [longer]);
+  assert.equal((await m.chat(session.id)).find((x) => x.role === 'you').text, 'hello');
+});

@@ -1,10 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { SPACE_NAMES } from '../../bridge/tools/room-actions.js';
 import { SPACES, spaceNames, hexToRgba, domeFor } from '../src/spaces.js';
 
 test('the five spaces are listed in the phase 1 order', () => {
   assert.deepEqual(spaceNames, ['dusk', 'dawn', 'ocean', 'white', 'night']);
   assert.deepEqual(Object.keys(SPACES), spaceNames);
+});
+
+test('the bridge tool space_set knows the same names', () => {
+  assert.deepEqual([...SPACE_NAMES], spaceNames);
 });
 
 test('hexToRgba turns a hex colour into four numbers with four decimals', () => {

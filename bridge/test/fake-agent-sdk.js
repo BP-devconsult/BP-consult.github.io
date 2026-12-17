@@ -342,7 +342,7 @@ export function createFakeSdk({ timer, proc = process }) {
 
   // The part of zod that the room server's shapes use: a field says its kind and whether it may be left out.
   const field = (kind, item) => ({ kind, ...(item ? { item } : {}), isOptional: false, optional() { return { ...this, isOptional: true }; } });
-  api.z = { string: () => field('string'), boolean: () => field('boolean'), array: (item) => field('array', item) };
+  api.z = { string: () => field('string'), boolean: () => field('boolean'), array: (item) => field('array', item), number: () => field('number'), any: () => field('any') };
   api.tool = (name, description, shape, handler) => ({ name, description, shape, handler });
   api.createSdkMcpServer = ({ name, version, tools }) => ({ type: 'sdk', name, version, tools });
   api.query = query;

@@ -14,15 +14,18 @@ const NAMES = [
   'talk_start', 'talk_end', 'talk_cancel', 'voice_stop', 'voices_list', 'voice_set', 'voice_sample', 'heard', 'voice', 'voices',
   'voice_start', 'voice_end',
 ];
+// Stage 3A.2: the viewer.
+const NAMES_3A2 = ['item', 'item_removed', 'item_open', 'item_remove', 'item_render', 'render', 'hands', 'grant', 'grant_end', 'undo'];
 
-test('the description is protocol 2 and holds every message of stage 3A.1', () => {
+test('the description is protocol 2 and holds every message of stages 3A.1 and 3A.2', () => {
   assert.equal(PROTOCOL, 2);
   assert.equal(NAMES.length, 60);
-  assert.deepEqual(Object.keys(MESSAGES).sort(), [...NAMES].sort());
+  assert.equal(NAMES_3A2.length, 10);
+  assert.deepEqual(Object.keys(MESSAGES).sort(), [...NAMES, ...NAMES_3A2].sort());
 });
 
 test('no message of a later stage is in it', () => {
-  for (const type of ['item', 'item_open', 'browser_open', 'board_get', 'hands', 'grant', 'undo', 'look', 'map', 'screen_open', 'agent_retire']) {
+  for (const type of ['browser_open', 'board_get', 'look', 'map', 'screen_open', 'agent_retire']) {
     assert.equal(Object.hasOwn(MESSAGES, type), false, type);
   }
 });
@@ -110,4 +113,57 @@ test('a folder can be opened to an agent, and the agent record names its opened 
   assert.ok(GOOD.some((g) => g.from === 'room' && g.message.type === 'agent_folder_open'));
   assert.ok(GOOD.some((g) => g.message.type === 'agent' && Array.isArray(g.message.agent.folders)));
   assert.ok(BAD.some((b) => b.message && b.message.type === 'agent_folder_open' && b.problem === 'missing' && b.path === 'path'));
+});
+
+test('the viewer messages of stage 3A.2: who sends them and what they hold', () => {
+  const T = '2026-12-15T02:03:00.000Z';
+  const item = { id: 'it_aaaaaaaaaa', roomId: 'rm_aaaaaaaaaa', kind: 'markdown', title: 'Plan', madeBy: { type: 'agent', id: 'ag_aaaaaaaaaa' },
+    sessionId: 'ss_aaaaaaaaaa', source: { type: 'copy', path: 'plan.md' }, language: null, bytes: 12,
+    versions: [{ n: 1, at: T, by: { type: 'agent', id: 'ag_aaaaaaaaaa' }, file: 'plan.md' }], current: 1, private: false,
+    createdAt: T, updatedAt: T, trashedAt: null };
+  const ok = (message, from) => assert.equal(checkMessage(message, from), null, JSON.stringify(message));
+  ok({ type: 'item', item }, 'bridge');
+  ok({ type: 'item', item: { ...item, trashedAt: T, sessionId: null, language: 'js', source: { type: 'url', url: 'https://example.com/a' } } }, 'bridge');
+  assert.equal(checkMessage({ type: 'item', item: { ...item, kind: 'poem' } }, 'bridge'), 'In the message "item", the field "item.kind" must be one of: text, markdown, code, image, table, diff, pdf, page, video, screen, model, scene, chart, map, taskboard, sketch, note, file.');
+  assert.equal(checkMessage({ type: 'item', item: { ...item, trashedAt: undefined } }, 'bridge'), 'The message "item" has no field "item.trashedAt".');
+  assert.equal(checkMessage({ type: 'item', item: { ...item, extra: 1 } }, 'bridge'), 'The message "item" has a field that the description does not list: "item.extra".');
+  assert.equal(checkMessage({ type: 'item', item: { ...item, versions: [{ n: 1, at: T, by: item.madeBy }] } }, 'bridge'), 'The message "item" has no field "item.versions[0].file".');
+  ok({ type: 'item_removed', itemId: 'it_aaaaaaaaaa' }, 'bridge');
+  ok({ type: 'item_open', rid: 'r1', itemId: 'it_aaaaaaaaaa' }, 'room');
+  ok({ type: 'item_open', rid: 'r1', itemId: 'it_aaaaaaaaaa', at: { pos: [0, 1.4, -1], rot: [0, 0, 0, 1] } }, 'room');
+  ok({ type: 'item_remove', rid: 'r1', itemId: 'it_aaaaaaaaaa' }, 'room');
+  ok({ type: 'item_render', rid: 'r1', itemId: 'it_aaaaaaaaaa', version: 1, textSize: 1, width: 1024 }, 'room');
+  ok({ type: 'render', rid: 'r1', itemId: 'it_aaaaaaaaaa', version: 1, pageHeight: 3000, tiles: [{ n: 0, url: '/api/items/it_aaaaaaaaaa/v/1/tile/0.png', w: 1024, h: 1024 }] }, 'bridge');
+  ok({ type: 'hands', off: true }, 'room');
+  ok({ type: 'grant', agentId: 'ag_aaaaaaaaaa', right: 'close_windows', minutes: 60 }, 'room');
+  ok({ type: 'grant_end', grantId: 'gr_aaaaaaaaaa' }, 'room');
+  ok({ type: 'undo' }, 'room');
+  for (const type of NAMES_3A2) {
+    const from = MESSAGES[type].from;
+    assert.ok(from === 'room' || from === 'bridge', type);
+    assert.ok(GOOD.some((g) => g.message.type === type && g.from === from), 'no good sample: ' + type);
+  }
+  assert.equal(checkMessage({ type: 'item', item }, 'room'), 'The message "item" is not one the room sends.');
+  assert.equal(checkMessage({ type: 'undo', now: 1 }, 'room'), 'The message "undo" has a field that the description does not list: "now".');
+  assert.equal(checkMessage({ type: 'grant', agentId: 'ag_aaaaaaaaaa', right: 'fly', minutes: 5 }, 'room'),
+    'In the message "grant", the field "right" must be one of: close_windows, page_input, change_space, open_many, start_helpers.');
+  assert.equal(checkMessage({ type: 'render', rid: 'r1', itemId: 'it_aaaaaaaaaa', version: 1, pageHeight: 10, tiles: [{ n: 0, url: 'u', w: 1 }] }, 'bridge'),
+    'The message "render" has no field "tiles[0].h".');
+});
+
+test('focus takes an optional pointer; chat selection stays a text or nothing and may also say what was pointed at', () => {
+  const P = 'pl_aaaaaaaaaa';
+  assert.equal(checkMessage({ type: 'focus', placementId: P }, 'room'), null);
+  assert.equal(checkMessage({ type: 'focus', placementId: P, pointer: { placementId: P, u: 0.25, v: 0.5 } }, 'room'), null);
+  assert.equal(checkMessage({ type: 'focus', placementId: null, pointer: { placementId: P, u: 0.25 } }, 'room'), 'The message "focus" has no field "pointer.v".');
+  assert.equal(checkMessage({ type: 'focus', placementId: P, pointer: { placementId: P, u: 0, v: 0, w: 1 } }, 'room'),
+    'The message "focus" has a field that the description does not list: "pointer.w".');
+  const chat = (selection) => ({ type: 'chat', text: 'Why?', context: { focus: P, selection } });
+  assert.equal(checkMessage(chat(null), 'room'), null);
+  assert.equal(checkMessage(chat('a line of text'), 'room'), null);
+  assert.equal(checkMessage(chat({ itemId: 'it_aaaaaaaaaa', version: 2, kind: 'lines', lines: { from: 3, to: 5 } }), 'room'), null);
+  assert.equal(checkMessage(chat({ itemId: 'it_aaaaaaaaaa', version: 2, kind: 'cell', cell: { row: 1, col: 2 } }), 'room'), null);
+  assert.equal(checkMessage(chat({ itemId: 'it_aaaaaaaaaa', version: 2, kind: 'box', box: { x: 0.1, y: 0.1, w: 0.5, h: 0.4 }, picture: '/api/x.png' }), 'room'), null);
+  assert.notEqual(checkMessage(chat({ itemId: 'nope', version: 2, kind: 'lines' }), 'room'), null);
+  assert.notEqual(checkMessage(chat(5), 'room'), null);
 });

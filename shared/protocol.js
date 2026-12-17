@@ -8,6 +8,12 @@ export const PROTOCOL = 2;
 const usage = fields({ turns: 'int', inputTokens: 'int', outputTokens: 'int', costUsd: 'number' });
 const roomState = oneOf('open', 'archived', 'trashed');
 const permission = oneOf('ask', 'edits', 'none');
+const owner = fields({ type: oneOf('agent', 'you'), id: nullable('string') });
+const grantRight = oneOf('close_windows', 'page_input', 'change_space', 'open_many', 'start_helpers');
+// What the viewer shows of a pointed-at spot in an item: a line range, a cell, or a box on a picture.
+const selection = fields({ itemId: 'id:item', version: 'int', kind: oneOf('lines', 'cell', 'box'),
+  lines: optional(fields({ from: 'int', to: 'int' })), cell: optional(fields({ row: 'int', col: 'int' })),
+  box: optional(fields({ x: 'number', y: 'number', w: 'number', h: 'number' })), picture: optional('string') });
 
 /** The records that travel in messages (and are kept on disk), each as a shape. */
 export const RECORDS = Object.freeze({
@@ -23,7 +29,7 @@ export const RECORDS = Object.freeze({
   Placement: fields({ id: 'id:placement', roomId: 'id:room',
     what: fields({ type: oneOf('item', 'chat', 'shelf', 'board', 'rooms', 'files', 'settings'), id: nullable('string') }),
     pos: 'pos', rot: 'rot', size: 'size', scroll: 'number', textSize: 'number', state: oneOf('open', 'minimized'),
-    pinned: 'bool', private: 'bool', owner: fields({ type: oneOf('agent', 'you'), id: nullable('string') }), openedAt: 'time' }),
+    pinned: 'bool', private: 'bool', owner, openedAt: 'time' }),
   Request: fields({ id: 'id:request', t: 'time', roomId: 'id:room', sessionId: 'id:session',
     kind: oneOf('approval', 'question', 'ask_first'), tool: 'string', summary: 'string', detail: 'string', risky: 'bool',
     choices: listOf('string'), state: oneOf('waiting', 'allowed', 'denied', 'answered', 'withdrawn'),
@@ -31,10 +37,18 @@ export const RECORDS = Object.freeze({
   Preferences: fields({ settings: 'object', defaultSpots: 'object',
     rules: listOf(fields({ id: 'string', agentId: 'id:agent', tool: 'string', folder: 'string' })),
     grants: listOf(fields({ id: 'id:grant', agentId: 'id:agent',
-      right: oneOf('close_windows', 'page_input', 'change_space', 'open_many', 'start_helpers'), until: 'time' })),
+      right: grantRight, until: 'time' })),
     handsOff: 'bool' }),
   Device: fields({ id: 'id:device', kind: oneOf('headset', 'phone'), name: 'string', tokenHash: 'string',
     pairedAt: 'time', expiresAt: 'time', lastSeenAt: 'time' }),
+  Item: fields({ id: 'id:item', roomId: 'id:room',
+    kind: oneOf('text', 'markdown', 'code', 'image', 'table', 'diff', 'pdf', 'page', 'video', 'screen', 'model', 'scene', 'chart', 'map',
+      'taskboard', 'sketch', 'note', 'file'),
+    title: 'string', madeBy: owner, sessionId: nullable('id:session'),
+    source: fields({ type: oneOf('copy', 'link', 'url', 'inline'), path: optional('string'), url: optional('string') }),
+    language: nullable('string'), bytes: 'int',
+    versions: listOf(fields({ n: 'int', at: 'time', by: owner, file: 'string' })), current: 'int', private: 'bool',
+    createdAt: 'time', updatedAt: 'time', trashedAt: nullable('time') }),
   ChatMessage: fields({ id: 'int', role: oneOf('you', 'agent', 'notice'), text: 'string', at: 'time', requestId: optional('id:request') }),
 });
 const R = RECORDS;
@@ -79,10 +93,31 @@ export const MESSAGES = Object.freeze({
   place_remove: room({ placementId: 'id:placement' }),
   placement: bridge({ placement: R.Placement }),
   placement_removed: bridge({ placementId: 'id:placement' }),
-  focus: room({ placementId: nullable('id:placement') }),
+  focus: room({ placementId: nullable('id:placement'), pointer: optional(fields({ placementId: 'id:placement', u: 'number', v: 'number' })),
+    // where the head is and the way it faces, in meters: the bridge keeps agents' places 0.6 m from the head and in front (X-2)
+    head: optional(fields({ pos: 'pos', forward: 'pos' })),
+    // the name of the space the room shows now: the bridge puts back this one when it undoes an agent's space change
+    space: optional('string') }),
+  hands: room({ off: 'bool' }),
+  grant: room({ agentId: 'id:agent', right: grantRight, minutes: 'number' }),
+  grant_end: room({ grantId: 'id:grant' }),
+  undo: room({}),
+  // Items, the shelf and drawn pages (stage 3A.2).
+  item: bridge({ item: R.Item }),
+  item_removed: bridge({ itemId: 'id:item' }),
+  item_open: room({ rid: 'string', itemId: 'id:item', at: optional(fields({ pos: 'pos', rot: 'rot', size: optional('size') })) }),
+  item_remove: room({ rid: 'string', itemId: 'id:item' }),
+  item_render: room({ rid: 'string', itemId: 'id:item', version: 'int', textSize: 'number', width: 'int' }),
+  render: bridge({ rid: 'string', itemId: 'id:item', version: 'int', pageHeight: 'number',
+    tiles: listOf(fields({ n: 'int', url: 'string', w: 'int', h: 'int' })),
+    // Where the source lines (kind 'lines') or the rows and columns of a table (kind 'rows') lie on the page, in picture pixels at
+    // 1024 wide: lineTops[i - 1] is the top of source line i (it ends where the next begins, the last at pageHeight); rowTops[0] is the
+    // header row; rowBottom and colRight are the table's lower and right edge. 'none': this page has no geometry. Older bridges leave it out.
+    layout: optional(fields({ kind: oneOf('lines', 'rows', 'none'), lineTops: optional(listOf('number')), rowTops: optional(listOf('number')),
+      colLefts: optional(listOf('number')), rowBottom: optional('number'), colRight: optional('number') })) }),
   // Chat and agents.
   chat: room({ sessionId: optional('id:session'), text: 'string',
-    context: optional(fields({ focus: nullable('id:placement'), selection: nullable('string') })) }),
+    context: optional(fields({ focus: nullable('id:placement'), selection: nullable(either('string', selection)) })) }),
   chat_delta: bridge({ sessionId: 'id:session', messageId: 'int', text: 'string' }),
   chat_message: bridge({ sessionId: 'id:session', message: R.ChatMessage }),
   chat_more: room({ rid: 'string', sessionId: 'id:session', before: nullable('int') }),

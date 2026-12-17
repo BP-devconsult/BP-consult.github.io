@@ -4,10 +4,12 @@ import { ControlsSystem } from './controls-system.js';
 import { HandleSystem } from './handle-system.js';
 import { FrameSystem } from './frame-system.js';
 import { registerAgents } from './agents/register.js';
+import { registerViewer } from './viewer/register.js';
 import { createWindowModel } from './windows/model.js';
 import { createWindowKeeper } from './windows/keeper.js';
 import { createTextTarget } from './text-target.js';
 import { createSettingsBridge } from './settings-bridge.js';
+import { createSettingsControls } from './viewer/settings-controls.js';
 import { RoomsWindowSystem } from './rooms-window-system.js';
 import { createSwitcher } from './windows/switcher.js';
 import { S13_ROOM, createS13Judge, s13Placements } from './windows/s13.js';
@@ -34,6 +36,7 @@ import { SPACES, spaceNames } from './spaces.js';
 import { VoiceSystem } from './voice-system.js';
 import { createVoicePlayer } from './voice/player.js';
 import { createVoiceChoice, playNote, RESTART_BRIDGE } from './voice/voice-choice.js';
+import { createViewerCheck } from './viewer/bridge-check.js';
 import { createRoomVoice } from './voice/room-voice.js';
 import { createTalk, TALK_STATUS } from './voice/talk.js';
 import { sessionSupport, wireSession, withoutSessionFeature } from './xr-launch.js';
@@ -210,6 +213,7 @@ world.onXRFrame((frame, delta, time) => {
 });
 
 // ---------- the bridge ----------
+const viewerCheck = createViewerCheck();
 const link = createLink({
   WebSocketCtor: window.WebSocket,
   storage: window.localStorage,
@@ -224,7 +228,10 @@ const link = createLink({
     problem: (sentence) => page.log('Room', sentence),
     ready(features) {
       // A bridge older than the room is told to the person once, in the chat and on the page.
-      if (voiceChoice.ready(features)) { panel.say('Room', RESTART_BRIDGE); page.log('Room', RESTART_BRIDGE); }
+      const voiceOld = voiceChoice.ready(features);
+      // The same sentence once: an older bridge that also lacks the viewer is not told twice.
+      const viewerOld = viewerCheck.ready(features);
+      if (voiceOld || viewerOld) { panel.say('Room', RESTART_BRIDGE); page.log('Room', RESTART_BRIDGE); }
     },
   },
   room: {
@@ -299,11 +306,23 @@ function startS13() { windows.load(S13_ROOM, s13Placements(nowTime())); frames.s
 frames.bind({ model: windows, notice: (title, body) => panel.notice(title, body) });
 if (s13) startS13(); // after frames.bind: the pictures hang on the bodies of frames that exist
 const agents = registerAgents(world, { link, frames, windows, panel, orb, settings, handle, keyboard, page });
+// The viewer: item windows, the shelf, "ask about this" and the focus the room reports (viewer/register.js).
+const viewer = registerViewer(world, { link, frames, windows, panel, orb, setSpace, space: () => spaces.space, storage: window.localStorage, location, agentName: (agentId) => agents.roster.agentRecord(agentId)?.name ?? null });
 const textTarget = createTextTarget({ agents, panel, deliver, later: (ms, fn) => { const timer = setTimeout(fn, ms); return () => clearTimeout(timer); } });
 const settingsBridge = createSettingsBridge({ settings, ask: link.ask, send: (message) => link.send(message), notice: (title, body) => panel.notice(title, body), agentName: (agentId) => agents.roster.agentRecord(agentId)?.name ?? null, offlineReason: REASONS.offline, unsureReasons: [REASONS.lost, REASONS.timeout] });
 settings.bind(settingsBridge.actions);
-link.on('room_state', (message) => settingsBridge.prefs(message.preferences));
-link.on('prefs', (message) => settingsBridge.prefs(message.preferences));
+// The room controls page of Settings: hands off, undo, the shelf, default spots and the time-limited rights (viewer/settings-controls.js).
+const grantAgent = () => {
+  const chats = windows.list().filter((p) => p.what.type === 'chat');
+  const picked = chats.find((p) => p.id === agents.chats.target) ?? (new Set(chats.map((p) => p.what.id)).size === 1 ? chats[0] : null);
+  const name = picked ? agents.roster.agentRecord(picked.what.id)?.name : null;
+  return picked && name ? { id: picked.what.id, name } : null;
+};
+const settingsControls = createSettingsControls({ settings, send: (message) => link.send(message), notice: (title, body) => panel.notice(title, body),
+  agentName: (agentId) => agents.roster.agentRecord(agentId)?.name ?? null, focusedItem: () => viewer.focusedItem(), grantAgent, openShelf: () => viewer.openShelf() });
+settings.bind(settingsControls.actions);
+link.on('room_state', (message) => { settingsBridge.prefs(message.preferences); settingsControls.prefs(message.preferences); });
+link.on('prefs', (message) => { settingsBridge.prefs(message.preferences); settingsControls.prefs(message.preferences); });
 setSpace(spaces.space); // marks the space in use in the page and in Settings
 panel.bind({ settings: () => settings.toggle(), faceMe: () => handle.faceMe(), rooms: () => switcher.command({ type: 'command', name: 'rooms', args: {} }) });
 orb.stateSource = roomVoice.orbState;
@@ -317,8 +336,8 @@ hands.bind({
 controls.bind({
   talk: (held) => roomVoice.hold(held, 'controller'),
   settings: () => settings.toggle(),
-  scroll: (rows) => { if (!agents.scroll(rows)) panel.glide(rows); },
-  offset: () => agents.offset() ?? panel.chat.offset,
+  scroll: (rows) => { if (!agents.scroll(rows) && !viewer.scroll(rows)) panel.glide(rows); },
+  offset: () => agents.offset() ?? viewer.offset() ?? panel.chat.offset,
 });
 
 /**
@@ -352,6 +371,8 @@ window.room = {
     toggle: () => settings.toggle(),
   },
   chat: panel.chat,
+  /** Opens the shelf in front of the person (or brings the one that is open); the window id, or null. A button for it comes with the settings task. */
+  openShelf: () => viewer.openShelf(),
   say: (author, text) => panel.say(author, text),
   notice: (title, body) => panel.notice(title, body),
   /** The talk button: press() while it is held, release() when it is let go. state: 'idle', 'opening', 'listening' or 'thinking'. */
@@ -372,6 +393,7 @@ window.room = {
     windows,
     frames,
     agents,
+    viewer,
     textTarget,
     settingsBridge,
     keyboard,

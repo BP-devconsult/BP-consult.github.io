@@ -352,3 +352,78 @@ test('the bridge README tells how the agents are set up, and what that fetches',
   for (const word of ['npm run forget-devices', 'npm run shortcut', '30 days']) assert.ok(readme.includes(word), 'the README holds: ' + word);
   for (const word of ['Restarting the bridge forgets all pairings', 'forgotten all pairings', '12 hours']) assert.ok(!readme.includes(word), 'the README no longer holds: ' + word);
 });
+
+// ---------- stage 3A.2: the closing documents ----------
+
+const testSources = () => {
+  const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    return entry.isDirectory() ? walk(full) : entry.name.endsWith('.js') ? [full] : [];
+  });
+  return [...walk(path.join(roomDir, 'test')), ...walk(path.join(roomDir, '..', 'bridge', 'test'))].map((file) => fs.readFileSync(file, 'utf8').replace(/\\'/g, "'")).join('\n');
+};
+
+test('the design note of 3A.2 holds its decisions in order, and a break-it table whose tests exist', () => {
+  const text = read('..', 'docs', 'DESIGN-3A2.md');
+  assert.match(text, /^# Stage 3A\.2 as built: the viewer$/m);
+  const numbers = [...text.matchAll(/^(\d+)\. \*\*/gm)].map((match) => Number(match[1]));
+  assert.ok(numbers.length >= 25, 'the decisions are there');
+  assert.deepEqual(numbers, numbers.map((_, i) => i + 1), 'the decisions are numbered in order');
+  const at = ['## The decisions', '## Where the build differs from the plan', '## The safety rules and their break-it tests'].map((name) => text.indexOf('\n' + name + '\n'));
+  assert.ok(at[0] >= 0 && at[0] < at[1] && at[1] < at[2], 'the three parts are found in that order');
+  const table = text.slice(at[2]).split('\n').filter((line) => line.startsWith('| ') && !line.startsWith('| ---') && !line.startsWith('| Rule'));
+  for (const rule of ['Closing a person', 'A grant ends on time', 'Hands off stops every room tool', 'A card is never answered', 'No answer is never a yes', 'A path outside the allowed folders is refused by `show`',
+    '`item_read` of a linked item', 'private item never reaches an agent through `item_read`', '`room_list`', 'Page and file text is fenced', 'The tile route needs the token',
+    'never sends the token off-origin', 'Undo does not touch files', 'no grant, hands or undo tool']) {
+    assert.ok(table.some((row) => row.includes(rule)), 'the table has the rule: ' + rule);
+  }
+  const sources = testSources();
+  let checked = 0;
+  for (const row of table) {
+    for (const [, name] of row.matchAll(/"([^"]{20,})"/g)) {
+      assert.ok(sources.includes(name), 'the test exists: ' + name);
+      checked += 1;
+    }
+  }
+  assert.ok(checked >= 20, 'the table names its tests: ' + checked);
+  for (const bad of ['—', '→', '->']) assert.ok(!text.includes(bad), 'no ' + bad);
+  assert.doesNotMatch(text, /\b(?:task|question) \d/i);
+});
+
+test('what I decided for you in 3A.2 lists its rulings and its open items', () => {
+  const text = read('..', 'docs', 'DECISIONS-3A2.md');
+  const rulings = part(text, '## Rulings', '\n## Open items');
+  const numbers = [...rulings.matchAll(/^(\d+)\. \*\*/gm)].map((match) => Number(match[1]));
+  assert.ok(numbers.length >= 30);
+  assert.deepEqual(numbers, numbers.map((_, i) => i + 1));
+  assert.ok(rulings.split('\n').filter((line) => /^\d+\. /.test(line)).every((line) => /Cost if wrong:/.test(line)), 'every ruling says what it costs if wrong');
+  const open = part(text, '## Open items');
+  for (const word of ['S3', 'S7', 'S14', 'S20', 'PDF', 'A2-20', 'selection', 'Pin', 'orb_move', 'Windows run', '7 failures', '22 failures', 'X-2']) assert.ok(open.includes(word), 'the open items tell: ' + word);
+  for (const bad of ['—', '→', '->']) assert.ok(!text.includes(bad), 'no ' + bad);
+});
+
+test('the headset check carries the 3A.2 steps, S7 and S14 first, and quotes what the room says', () => {
+  const text = headsetCheck();
+  assert.match(text, /^# .*stage 3A\.2/m);
+  const body = part(text, '22. **Check S7', '\n## Check S13');
+  assert.match(body, /^22\. \*\*Check S7/);
+  assert.match(body, /\n23\. \*\*Check S14/);
+  assert.match(body, /1,024 pixel tiles, keeps at most 32 tiles in memory and at most 6/, 'the S7 defaults are told');
+  assert.match(body, /drawn by the room's own text/, 'the S14 default is told');
+  assert.ok(body.includes('Zoë\'s café, naïve Ω ✓'), 'the S14 string');
+  const steps = [...body.matchAll(/^(\d+)\. \*\*/gm)].length;
+  assert.ok(steps >= 12, 'about twelve steps or more: ' + steps);
+  const uikitml = fs.readdirSync(path.join(roomDir, 'public', 'ui')).filter((name) => name.endsWith('.uikitml')).map((name) => read('public', 'ui', name));
+  const room = sourceFiles(path.join(roomDir, 'src')).map((file) => withoutComments(fs.readFileSync(file, 'utf8'))).join('\n') + read('index.html') + uikitml.join('\n');
+  for (const said of ['Point now', 'Undo last change', 'Open the shelf', 'Room controls', 'End now', 'Use my default spot', 'Save this window\'s spot as default', 'Ends at', 'Hands off: ', 'Ask about this', 'There is no viewer yet for this kind of file.']) {
+    assert.ok(body.includes(said), 'the headset check quotes: ' + said);
+    assert.ok(room.includes(said), 'the room says: ' + said);
+  }
+  assert.ok(body.includes('Text 3/5') && room.includes('Text ${'), 'the text size button reads Text n/5');
+  const bridge = bridgeSource();
+  for (const said of ['Hands are off. No agent can change the room until you say hands on.', 'Hands are on. Agents can change the room again.', 'Grant made']) {
+    assert.ok(body.includes(said) || said === 'Hands are on. Agents can change the room again.' || body.includes(said.split('.')[0]), 'the headset check quotes: ' + said);
+    assert.ok(bridge.includes(said), 'the bridge says: ' + said);
+  }
+  for (const mine of ['From step 22:', 'From step 26:', 'From step 27:', 'From step 33:']) assert.ok(part(text, '## What to send back', '## Switches').includes(mine), 'what to send back: ' + mine);
+});

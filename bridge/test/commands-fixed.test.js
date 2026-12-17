@@ -7,11 +7,11 @@ import { COMMANDS, EXACT, MODEL_IDS, allowedSlips, closestName, distance, matchC
 const is = (heard, name, args = {}) => assert.deepEqual(matchCommand(heard), { name, args }, heard);
 const none = (heard) => assert.equal(matchCommand(heard), null, heard);
 
-test('the commands of stage 3A.1 and nothing of a later stage', () => {
-  assert.deepEqual([...new Set(COMMANDS.map((c) => c.name))], ['stop', 'allow', 'deny', 'fresh', 'rooms', 'home', 'model']);
+test('the commands of stage 3A.1 and 3A.2 and nothing of a later stage', () => {
+  assert.deepEqual([...new Set(COMMANDS.map((c) => c.name))], ['stop', 'allow', 'deny', 'fresh', 'rooms', 'home', 'hands_off', 'hands_on', 'undo', 'shelf', 'model']);
   assert.deepEqual(MODEL_IDS, { sonnet: 'claude-sonnet-5-5', haiku: 'claude-haiku-5-5', opus: 'claude-opus-5-5' });
   assert.ok(Object.isFrozen(COMMANDS) && Object.isFrozen(MODEL_IDS));
-  for (const later of ['hands off', 'hands on', 'undo that', 'open example.com', 'show my pc screen', 'play intro.mp4',
+  for (const later of ['open example.com', 'show my pc screen', 'play intro.mp4',
     'scout stop', 'everyone stop', 'who needs me', 'what is everyone doing', 'start an agent called scout', 'next',
     'look at this', 'recenter']) none(later);
 });
@@ -119,4 +119,38 @@ test('a long sentence that ends in room is not a room', () => {
   none('open the window on the wall of the living room');
   is('open the launch room', 'room_open', { name: 'launch' });
   is('open my weekly planning notes room', 'room_open', { name: 'weekly planning notes' });
+});
+
+test('hands off, hands on and undo (3A.2)', () => {
+  for (const heard of ['hands off', 'Hands off.', 'please hands off', 'hands off please']) is(heard, 'hands_off');
+  for (const heard of ['hands on', 'Hands on!', 'ok hands on']) is(heard, 'hands_on');
+  for (const heard of ['undo', 'Undo that', 'undo that.', 'undo it', 'undo the last change', 'please undo that']) is(heard, 'undo');
+  for (const heard of ['hands of', 'hand off', 'hands', 'undo that please change', 'I said hands off', 'hands off the table', 'undone', 'undo the whole plan',
+    'we should undo that', 'hands on the wheel']) none(heard);
+});
+
+test('open the shelf and show the shelf (3A.2)', () => {
+  for (const heard of ['open the shelf', 'Show the shelf.', 'show shelf', 'open shelf', 'open my shelf', 'please show the shelf', 'open the self']) is(heard, 'shelf');
+  for (const heard of ['open the shelf in the kitchen', 'put it on the shelf', 'show the shelf to him', 'close the shelf']) none(heard);
+});
+
+test('a time-limited grant: you can close windows for the next hour (3A.2)', () => {
+  const g = (right, minutes) => ({ right, minutes });
+  is('you can close windows for the next hour', 'grant', g('close_windows', 60));
+  is('You can close windows for the next hour.', 'grant', g('close_windows', 60));
+  is('you can close windows for the next 30 minutes', 'grant', g('close_windows', 30));
+  is('you can close windows for the next 2 hours', 'grant', g('close_windows', 120));
+  is('you can close windows for the next two hours', 'grant', g('close_windows', 120));
+  is('you can close windows for an hour', 'grant', g('close_windows', 60));
+  is('you can close windows for half an hour', 'grant', g('close_windows', 30));
+  is('you can close windows for the next minute', 'grant', g('close_windows', 1));
+  is('you can close windows for the next 24 hours', 'grant', g('close_windows', 1440));
+  is('you can close windows for the next 25 hours', 'grant', g('close_windows', 1500));
+  is('you can open more windows for the next 15 minutes', 'grant', g('open_many', 15));
+  is('you can open many windows for 10 minutes', 'grant', g('open_many', 10));
+  is('you can change the space for the next hour', 'grant', g('change_space', 60));
+  is('okay you can close windows for the next hour please', 'grant', g('close_windows', 60));
+  for (const heard of ['you can close windows', 'you can close windows for the next', 'you can close windows for the next hour and then some',
+    'you can close windows for the next 0 minutes', 'you can close windows for the next banana', 'can you close windows for the next hour',
+    'I said you can close windows for the next hour', 'you can close the door for the next hour', 'you can open windows for the next hour']) none(heard);
 });

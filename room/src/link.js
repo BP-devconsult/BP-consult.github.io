@@ -56,6 +56,7 @@ const text = (value) => (typeof value === 'string' ? value : '');
  *   voicesList(): boolean, voiceSet(id: string): boolean, voiceSample(id: string): boolean,   // false: not sent
  *   ask(message, { timeoutMs }?): Promise<{ ok: true, message } | { ok: false, reason, message? }>,   // never rejects; gives the message its `rid`
  *   send(message): boolean,                   // a protocol 2 message that is no ask; false: not sent
+ *   setChatContext({ get, sent }): void,      // the viewer's hook: a chat message carries the selection the person marked, once
  *   on(type, fn): () => void,                 // the inbox: fn gets each fitting message of that type; the answer takes the listener off
  *   protocol: number, homeRoomId: string | null, dropped: number, agent: 'fake' | null,
  * }}
@@ -63,7 +64,7 @@ const text = (value) => (typeof value === 'string' ? value : '');
 export function createLink({ WebSocketCtor, storage, loc, ui, room, later }) {
   const isDemo = loc.hostname.endsWith('github.io') || loc.protocol === 'file:';
   if (isDemo) return { isDemo, connect() {}, sendChat: () => false, voice: NO_VOICE, talkStart: () => false, talkAudio() {}, talkEnd() {}, talkCancel() {}, voiceStop() {}, voicesList: () => false, voiceSet: () => false, voiceSample: () => false,
-    ask: () => Promise.resolve({ ok: false, reason: REASONS.offline }), send: () => false, on: () => () => {}, protocol: 0, homeRoomId: null, dropped: 0, agent: null };
+    ask: () => Promise.resolve({ ok: false, reason: REASONS.offline }), send: () => false, setChatContext() {}, on: () => () => {}, protocol: 0, homeRoomId: null, dropped: 0, agent: null };
 
   let ws = null;        // the socket in use; an older one's events are ignored
   let ready = false;    // the bridge has let this socket in
@@ -79,6 +80,8 @@ export function createLink({ WebSocketCtor, storage, loc, ui, room, later }) {
   let nextRid = 0;      // counts asks, over reconnects
   const pending = new Map(); // rid -> finish(result), for the asks that wait
   const listeners = new Map(); // type -> [fn]
+  const carried = new WeakSet(); // the chat messages that got the viewer's context from here
+  let chatContext = null; // { get(): { focus, selection } | null, sent(): void }: what the viewer adds to a chat message (the selection the person marked)
   const agent = new URLSearchParams(loc.search ?? '').get('agent') === 'fake' ? 'fake' : null;
 
   function setVoice(next) {
@@ -224,10 +227,28 @@ export function createLink({ WebSocketCtor, storage, loc, ui, room, later }) {
     };
   }
 
+  /** A chat message with the viewer's context (what the person marked) when there is one; only on a protocol 2 socket, which checks it. */
+  function withContext(message) {
+    if (protocol !== PROTOCOL || message.type !== 'chat' || message.context !== undefined) return message;
+    let context = null;
+    try { context = chatContext ? chatContext.get() : null; } catch { context = null; }
+    if (!context) return message;
+    const full = { ...message, context };
+    carried.add(full);
+    return full;
+  }
+
+  /** Tells the viewer that a chat message went out, so a marked selection is spent. */
+  function chatSent(message) {
+    if (carried.has(message)) { try { chatContext?.sent(); } catch { /* the message was sent anyway */ } }
+  }
+
   /** Sends a typed message to the bridge. False when there is no connection: the caller then shows the text as not sent. */
   function sendChat(text) {
     if (!ws || ws.readyState !== 1 || !ready) return false;
-    ws.send(JSON.stringify({ type: 'chat', text }));
+    const message = withContext({ type: 'chat', text });
+    ws.send(JSON.stringify(message));
+    chatSent(message);
     ui.log('You', text);
     return true;
   }
@@ -261,7 +282,15 @@ export function createLink({ WebSocketCtor, storage, loc, ui, room, later }) {
   return {
     isDemo, connect, sendChat, ask,
     /** Sends a protocol 2 message that is no ask. False, and nothing sent, when the bridge does not speak protocol 2 or the message does not fit. */
-    send: (message) => protocol === PROTOCOL && ready && checkMessage(message, 'room') === null && sendNow(message),
+    send(message) {
+      if (protocol !== PROTOCOL || !ready) return false;
+      const full = withContext(message);
+      if (checkMessage(full, 'room') !== null || !sendNow(full)) return false;
+      chatSent(full);
+      return true;
+    },
+    /** The viewer's hook: `get()` gives the context a chat message carries (or null), `sent()` is called once the message went out. */
+    setChatContext(hook) { chatContext = hook; },
     /** The inbox: `fn` gets each fitting message of `type` that the bridge sends. Returns the function that takes it off. */
     on(type, fn) {
       if (!typesFrom('bridge').includes(type)) throw new TypeError('The bridge sends no message of that type.');

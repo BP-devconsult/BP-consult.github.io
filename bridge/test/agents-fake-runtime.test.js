@@ -194,3 +194,82 @@ test('bad start options are refused in plain words', async () => {
   await assert.rejects(runtime.start(baseOptions(events().on, { permission: 'all' })), (error) => error instanceof TypeError
     && error.message === 'The start option "permission" must be one of: ask, edits, none.');
 });
+
+// ---- the tool step: "tool NAME {json}" and "tools [{ name, input }, ...]" make the stand-in call the room tools it was given ----
+const tool = (name, over = {}) => ({ name, description: 'x', input: {}, askFirst: false, card: async () => ({ summary: 's', detail: 'd' }), run: async () => 'done', ...over });
+
+test('the tool step calls a tool with the JSON input and says the answer in a message', async () => {
+  const seen = [];
+  const h = await begin({}, { tools: [tool('show', { run: async (input) => { seen.push(input); return { text: 'It is shown.' }; } })] });
+  await say(h, 'tool show {"title":"Notes","content":"Hi"}');
+  assert.deepEqual(seen, [{ title: 'Notes', content: 'Hi' }]);
+  assert.deepEqual(h.messages(), ['show answered: It is shown.']);
+});
+
+test('the tool step takes no JSON as an empty input, and says so for an unknown tool or a broken input', async () => {
+  const seen = [];
+  const h = await begin({}, { tools: [tool('room_list', { run: async (input) => { seen.push(input); return 'Empty.'; } })] });
+  await say(h, 'tool room_list', 1);
+  await say(h, 'tool nothing {}', 2);
+  await say(h, 'tool room_list {oops', 3);
+  assert.deepEqual(seen, [{}]);
+  assert.deepEqual(h.messages(), ['room_list answered: Empty.', 'I have no tool named nothing.', 'I could not read the input of room_list. It must be JSON.']);
+});
+
+test('a tool that throws is a failed call, and the turn goes on', async () => {
+  const h = await begin({}, { tools: [tool('close', { run: async () => { throw new Error('No such window.'); } })] });
+  await say(h, 'tool close {"windowId":"x"}');
+  assert.deepEqual(h.messages(), ['close failed: No such window.']);
+  assert.deepEqual(h.list.filter(([n]) => n === 'turnEnd').map(([, v]) => v), [{ ok: true, stopped: false }]);
+});
+
+test('"tools" runs a list of calls one after the other in one turn', async () => {
+  const order = [];
+  const h = await begin({}, { tools: [tool('a', { run: async () => { order.push('a'); return 'A'; } }), tool('b', { run: async (i) => { order.push('b' + i.n); return 'B'; } })] });
+  await say(h, 'tools [{"name":"a"},{"name":"b","input":{"n":1}},{"name":"b","input":{"n":2}}]');
+  assert.deepEqual(order, ['a', 'b1', 'b2']);
+  assert.deepEqual(h.messages(), ['a answered: A', 'b answered: B', 'b answered: B']);
+  assert.equal(h.list.filter(([n]) => n === 'turnEnd').length, 1);
+});
+
+test('a tool that asks first puts its card to the person and runs only after an allow', async () => {
+  let runs = 0;
+  const asked = tool('room_open', { askFirst: true, card: async () => ({ summary: 'Go there.', detail: '' }), run: async () => { runs += 1; return 'Going.'; } });
+  const no = await begin({ request: () => Promise.resolve({ choice: 'deny' }) }, { tools: [asked] });
+  await say(no, 'tool room_open {}');
+  assert.deepEqual(no.requests(), [{ kind: 'ask_first', tool: 'room_open', summary: 'Go there.', detail: '', risky: false, choices: [] }]);
+  assert.equal(runs, 0);
+  assert.deepEqual(no.messages(), ['room_open: The person said no, so nothing was changed.']);
+  const yes = await begin({ request: ALLOW }, { tools: [asked] });
+  await say(yes, 'tool room_open {}');
+  assert.equal(runs, 1);
+  assert.deepEqual(yes.messages(), ['room_open answered: Going.']);
+});
+
+test('a card that refuses the call with a text says that text and asks nobody', async () => {
+  const h = await begin({ request: ALLOW }, { tools: [tool('room_new', { askFirst: true, card: async () => 'A new room needs a name.', run: async () => 'no' })] });
+  await say(h, 'tool room_new {}');
+  assert.deepEqual(h.requests(), []);
+  assert.deepEqual(h.messages(), ['room_new: A new room needs a name.']);
+});
+
+test('without tools the tool step says there are none', async () => {
+  const h = await begin({}, {});
+  await say(h, 'tool show {}');
+  assert.deepEqual(h.messages(), ['I have no tool named show.']);
+});
+
+test('a text with more lines under the first one (the window the person looks at, a selection) is answered by its first line', async () => {
+  const h = await begin({});
+  await say(h, 'what is this\n\nThe person is looking at window pl_aaaaaaaaaa.', 1);
+  await say(h, 'remember\n\nThe person is looking at window pl_aaaaaaaaaa.', 2);
+  assert.equal(h.messages()[0], SHORT_ANSWER);
+  assert.equal(h.messages()[1], 'Before this you said: "what is this\n\nThe person is looking at window pl_aaaaaaaaaa.".');
+});
+
+test('the tool step also reads only the first line', async () => {
+  const seen = [];
+  const h = await begin({}, { tools: [tool('room_list', { run: async (input) => { seen.push(input); return 'Empty.'; } })] });
+  await say(h, 'tool room_list {}\n\nThe person is looking at window pl_aaaaaaaaaa.');
+  assert.deepEqual(seen, [{}]);
+});

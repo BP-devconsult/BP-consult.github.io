@@ -347,7 +347,8 @@ export function createAgents({
       return { ok: true, agent: copyOf(agent), session };
     },
 
-    async send({ sessionId, text }) {
+    /** `forAgent` (optional) is what the agent is handed when it is more than the words the person said (a window looked at, a selection). */
+    async send({ sessionId, text, forAgent }) {
       if (sessions.get(sessionId) === null) return { ok: false, reason: NOT_OPEN };
       if (typeof text !== 'string' || text.trim() === '') return { ok: false, reason: EMPTY };
       await enqueue(sessionId, async () => {
@@ -366,12 +367,12 @@ export function createAgents({
           let run = await ensureRun(sessionId);
           if (await stoppedMeanwhile()) return;
           try {
-            handTo(run, text);
+            handTo(run, typeof forAgent === 'string' && forAgent !== '' ? forAgent : text);
           } catch {
             runs.delete(sessionId); // the program had ended: a new one, once
             run = await startRun(sessionId);
             if (await stoppedMeanwhile()) return;
-            handTo(run, text);
+            handTo(run, typeof forAgent === 'string' && forAgent !== '' ? forAgent : text);
           }
         } catch (error) {
           await startFailed(sessionId, error);

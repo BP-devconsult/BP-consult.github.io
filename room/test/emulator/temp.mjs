@@ -15,6 +15,6 @@ export function tempFolder(prefix) {
 /** Removes every folder tempFolder made, with all that is in it, forgets them, and answers how many it removed. */
 export function removeTempFolders() {
   const count = made.length;
-  for (const folder of made.splice(0)) fs.rmSync(folder, { recursive: true, force: true });
+  for (const folder of made.splice(0)) fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   return count;
 }

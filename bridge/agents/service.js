@@ -17,6 +17,8 @@ export const NOTES = Object.freeze({
   notSent: (reason) => ({ title: 'Message not sent', body: reason, level: 'trouble' }),
   notChanged: (reason) => ({ title: 'The change was not made', body: reason, level: 'trouble' }),
   notAnswered: (reason) => ({ title: 'The card was not answered', body: reason, level: 'trouble' }),
+  handsOff: Object.freeze({ title: 'Hands off', body: 'Hands are off. No agent can change the room until you say hands on.', level: 'info' }),
+  handsOn: Object.freeze({ title: 'Hands on', body: 'Hands are on. Agents can change the room again.', level: 'info' }),
   noCard: Object.freeze({ title: 'No card is waiting', body: 'No card is waiting for an answer in this room. Nothing was allowed or denied.', level: 'info' }),
 });
 
@@ -45,12 +47,15 @@ const SET_FIELDS = ['name', 'model', 'permission', 'color', 'voice'];
  *   info: { account(): Promise<object>, models(): Promise<object[]> },
  *   agentOfPlacement?: (roomId: string, placementId: string) => string | null | Promise<string | null>,
  *   roomList?: () => Promise<Array<{ id: string, name: string }>>,
- *   speak?: (conn: object, agentName: string, text: string) => void }} parts
+ *   person?: { handle(conn, message): Promise<void> } the person's own messages (hands, undo, grant) the voice commands act through,
+ *   speak?: (conn: object, agentName: string, text: string) => void,
+ *   agentText?: (chat: { type: 'chat', text: string }, conn: object, agentId: string | null) => Promise<string> }} parts
+ *   agentText gives the words an agent is handed for a chat message (the items service adds the window looked at and the selection)
  * @returns {object} the hub service, with `heard`, `talking`, `silenced`, `roomView`, `roomCounts` and `roomRemoved` besides
  */
 export function createAgentsService({
   out, agents, sessions, requests, permissions, folderRule, info,
-  agentOfPlacement = () => null, roomList = async () => [], speak = () => {},
+  agentOfPlacement = () => null, person = null, roomList = async () => [], speak = () => {}, agentText = async (message) => message.text,
 }) {
   // sessionId -> { spoken, lastMessageId, quiet } for the turn that is being written. `quiet` holds the connections that
   // silenced the message being written: its later sentences are not spoken there, the next message is.
@@ -136,7 +141,7 @@ export function createAgentsService({
     else out.toRoom(record.roomId, { type: 'request_closed', requestId: record.id, state: record.state });
   });
 
-  async function chat(conn, text, sessionId) {
+  async function chat(conn, text, sessionId, context) {
     const target = sessionId ?? current(conn);
     if (target === null || target === undefined) {
       const line = noChatLine(text);
@@ -147,7 +152,13 @@ export function createAgentsService({
     if (!inRoom(conn, target)) { note(conn, NOTES.notInRoom); return; }
     remember(conn, target);
     agents.seen(target);
-    const sent = await agents.send({ sessionId: target, text });
+    let forAgent;
+    try {
+      forAgent = await agentText({ type: 'chat', text, ...(context === undefined ? {} : { context }) }, conn, agents.agentOf(target)?.id ?? null);
+    } catch {
+      forAgent = text; // what the person looks at could not be read: the agent still gets the words
+    }
+    const sent = await agents.send({ sessionId: target, text, forAgent });
     if (!sent.ok) note(conn, NOTES.notSent(sent.reason));
   }
 
@@ -187,7 +198,7 @@ export function createAgentsService({
       const [account, models] = await Promise.all([info.account().catch(() => UNKNOWN_ACCOUNT), info.models().catch(() => [])]);
       out.toConn(conn, { type: 'ok', rid, result: { folders: folderRule.list(), account, models } });
     },
-    chat: (conn, message) => chat(conn, message.text, message.sessionId),
+    chat: (conn, message) => chat(conn, message.text, message.sessionId, message.context),
     async chat_more(conn, { rid, sessionId, before }) {
       if (!inRoom(conn, sessionId)) { out.toConn(conn, { type: 'refused', rid, reason: NO_SESSION }); return; }
       const { messages, more } = await sessions.page(sessionId, before);
@@ -265,6 +276,19 @@ export function createAgentsService({
           });
         }
         if (name === 'allow' || name === 'deny') return answerOldest(conn, name);
+        if (person !== null && (name === 'hands_off' || name === 'hands_on')) {
+          await person.handle(conn, { type: 'hands', off: name === 'hands_off' });
+          return note(conn, name === 'hands_off' ? NOTES.handsOff : NOTES.handsOn);
+        }
+        if (person !== null && name === 'undo') return person.handle(conn, { type: 'undo' });
+        if (name === 'shelf') { out.toConn(conn, { type: 'command', name: 'shelf_open', args: {} }); return undefined; }
+        if (person !== null && name === 'grant') {
+          return withChat(conn, text, async (id) => {
+            const agent = inRoom(conn, id) ? agents.agentOf(id) : null;
+            if (agent === null) return;
+            await person.handle(conn, { type: 'grant', agentId: agent.id, right: args.right, minutes: args.minutes });
+          });
+        }
         if (name === 'rooms' || name === 'home') { out.toConn(conn, { type: 'command', name, args: {} }); return undefined; }
         if (name === 'room_open') {
           const rooms = await roomList();

@@ -94,12 +94,12 @@ test('room tools are an optional start option', () => {
   const sentence = 'The start option "tools" must be a list of room tools.';
   assert.equal(checkStartOptions(options({ tools: [] })), null);
   assert.equal(checkStartOptions(options({ tools: [tool, other] })), null);
-  for (const tools of ['x', [{}], [tool, tool], [{ ...tool, input: { a: 'number' } }], [{ ...tool, name: 'Room-New' }], [{ ...tool, extra: 1 }]]) {
+  for (const tools of ['x', [{}], [tool, tool], [{ ...tool, input: { a: 'date' } }], [{ ...tool, name: 'Room-New' }], [{ ...tool, extra: 1 }]]) {
     assert.equal(checkStartOptions(options({ tools })), sentence);
   }
   assert.equal(checkTool(tool), null);
   assert.equal(checkTool({}), 'The room tool is not one the contract describes.');
-  assert.deepEqual(TOOL_INPUT_KINDS, ['text', 'text?', 'flag', 'flag?', 'texts', 'texts?']);
+  assert.deepEqual(TOOL_INPUT_KINDS, ['text', 'text?', 'flag', 'flag?', 'texts', 'texts?', 'number', 'number?', 'list', 'list?', 'any', 'any?']);
   assert.ok(Object.isFrozen(TOOL_INPUT_KINDS));
   assert.match(checkStartOptions(options({ tools: 'x', model: '' })), /"model"/);
 });

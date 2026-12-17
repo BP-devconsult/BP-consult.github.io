@@ -283,7 +283,8 @@ export async function askPerson({ request, signal, cwd, folders }, toolName, inp
   return { behavior: 'deny', message: meaning.text ? `The person said no and wrote: ${meaning.text}` : DENIED };
 }
 
-const KIND_OF = { text: (z) => z.string(), flag: (z) => z.boolean(), texts: (z) => z.array(z.string()) };
+const KIND_OF = { text: (z) => z.string(), flag: (z) => z.boolean(), texts: (z) => z.array(z.string()), number: (z) => z.number(),
+  list: (z) => z.array(z.number()), any: (z) => z.any() };
 
 /**
  * The shape of a room tool's input as the SDK wants it: a plain object of zod values, not `z.object`.
@@ -302,6 +303,10 @@ export function zodShape(z, input) {
 }
 
 const toolText = (text, isError = false) => ({ content: [{ type: 'text', text }], ...(isError ? { isError: true } : {}) });
+/** A tool's answer: a text, or { lead?, text, image?: { mime, base64 } }. A lead is a text block of its own ahead of the text. */
+const toolAnswer = (answer) => (answer !== null && typeof answer === 'object' && typeof answer.text === 'string'
+  ? { content: [...(typeof answer.lead === 'string' ? [{ type: 'text', text: answer.lead }] : []), { type: 'text', text: answer.text }, ...(answer.image ? [{ type: 'image', data: answer.image.base64, mimeType: answer.image.mime }] : [])] }
+  : toolText(String(answer)));
 
 /**
  * The handler of one room tool. A tool that asks first puts a card to the person and runs only after an allow; a refusal
@@ -329,7 +334,7 @@ function toolHandler(tool, { request, newSignal }) {
         const meaning = answerMeaning({ kind: 'ask_first', choices: [] }, answer);
         if (meaning === null || !meaning.allow) return toolText(meaning?.text ? `The person said no and wrote: ${meaning.text}` : DENIED, true);
       }
-      return toolText(await tool.run(args));
+      return toolAnswer(await tool.run(args));
     } catch (error) {
       return toolText(error instanceof Error ? error.message : String(error), true);
     }

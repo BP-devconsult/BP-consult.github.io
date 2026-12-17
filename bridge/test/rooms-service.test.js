@@ -26,7 +26,7 @@ const win = (id, over = {}) => ({ id, roomId: A, what: { type: 'item', id: null 
   scroll: 0, textSize: 1, state: 'open', pinned: false, private: false, owner: { type: 'you', id: null }, openedAt: T, ...over });
 
 /** A data folder, the stores of one world on it, a hub and the service. */
-async function world(t, { agents = NO_AGENTS, dir } = {}) {
+async function world(t, { agents = NO_AGENTS, dir, viewer } = {}) {
   if (!dir) {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rooms-service-'));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -41,7 +41,7 @@ async function world(t, { agents = NO_AGENTS, dir } = {}) {
   const placements = createPlacements({ roomDir: rooms.roomDir, dataDir: dir, autosave });
   const prefs = await openPreferences({ dir });
   const hub = createHub({ log: (line) => log.push(line) });
-  const service = createRoomsService({ out: hub.outFor('real'), rooms, placements, prefs, agents, log: (line) => log.push(line) });
+  const service = createRoomsService({ out: hub.outFor('real'), rooms, placements, prefs, agents, ...(viewer ? { viewer } : {}), log: (line) => log.push(line) });
   hub.use('real', service);
   t.after(async () => { service.stop(); await autosave.flush(); });
   const join = (who = 'headset') => {
@@ -330,4 +330,37 @@ test('no log line holds a name or a text', async (t) => {
   await w.ask(c, { type: 'room_delete', rid: 'c4', roomId: B });
   assert.ok(w.log.length > 0);
   assert.ok(w.log.every((line) => !line.includes('Launch')), w.log.join('\n'));
+});
+
+test('room_state carries the items of the room from the viewer, and the viewer is told when a room is opened and left', async (t) => {
+  const events = [];
+  const ITEM = { id: 'it_aaaaaaaaaa', title: 'Notes.txt' };
+  const viewer = { items: async (id) => (id === A ? [ITEM] : []), opened: (id) => events.push(['opened', id]), left: (id) => events.push(['left', id]) };
+  const w = await world(t, { viewer });
+  const made = await w.ask(w.join(), { type: 'room_create', rid: 'c1', name: 'Second', context: null });
+  const B2 = made.result.room.id;
+  const c = w.join();
+  const state = await open(w, c);
+  assert.deepEqual(state.items, [ITEM]);
+  assert.deepEqual(events, [['opened', A]]);
+  await open(w, c, A, 'again');
+  assert.deepEqual(events, [['opened', A], ['opened', A]], 'opening the same room again is told again, the viewer ignores it');
+  events.length = 0;
+  await open(w, c, B2, 'b');
+  assert.deepEqual(events, [['opened', B2], ['left', A]]);
+});
+
+test('the viewer hears that a room is left only when its last connection goes', async (t) => {
+  const events = [];
+  const viewer = { items: async () => [], opened: (id) => events.push(['opened', id]), left: (id) => events.push(['left', id]) };
+  const w = await world(t, { viewer });
+  const one = w.join();
+  const two = w.join();
+  await open(w, one);
+  await open(w, two);
+  events.length = 0;
+  w.hub.close(one);
+  assert.deepEqual(events, []);
+  w.hub.close(two);
+  assert.deepEqual(events, [['left', A]]);
 });

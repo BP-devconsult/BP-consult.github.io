@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
@@ -98,7 +99,7 @@ test('after pairing the room is told that voice works', async (t) => {
   const r = await paired(t, b);
   const ready = r.messages.find((m) => m.type === 'ready');
   assert.equal(ready.bridge, 'stage2c');
-  assert.deepEqual(ready.features, ['voices']);
+  assert.deepEqual(ready.features, ['voices', 'viewer']);
   assert.ok(await r.wait(voiceWorks), JSON.stringify(r.messages));
   assert.ok(r.all.indexOf('voice') > r.all.indexOf('ready'), 'voice is told after ready: ' + r.all);
   const first = r.messages.find((m) => m.type === 'voice');
@@ -776,4 +777,33 @@ test('a stop keeps what was just placed', async (t) => {
   const opened = await second;
   assert.deepEqual(opened.state.placements, [placement]);
   assert.equal(opened.ready.roomId, ready.roomId);
+});
+
+test('the viewer end to end: a file dropped in the inbox becomes an item, a page is drawn or refused in plain words, and a tile needs the pairing token', async (t) => {
+  const b = await bridge(t, { speech: { engine: FAKE } });
+  const r = await paired(t, b);
+  const token = r.messages.find((m) => m.type === 'paired').token;
+  const home = r.messages.find((m) => m.type === 'ready').roomId;
+  r.send({ type: 'room_open', rid: 'o1', roomId: home });
+  const state = await r.wait((m) => m.type === 'room_state');
+  assert.deepEqual(state.items, []);
+  const inbox = path.join(b.dataDir, 'rooms', home, 'inbox');
+  assert.ok(await until(() => fs.existsSync(inbox)), 'the inbox folder is made when the room opens');
+  fs.writeFileSync(path.join(inbox, 'notes.md'), '# Notes\n\nHello.');
+  const told = await r.wait((m) => m.type === 'item', 6000);
+  assert.ok(told, 'the room is told about the new item: ' + JSON.stringify(r.messages.map((m) => m.type)));
+  assert.equal(told.item.title, 'notes.md');
+  r.send({ type: 'item_render', rid: 'd1', itemId: told.item.id, version: 1, textSize: 1, width: 1024 });
+  const answer = await r.wait((m) => m.rid === 'd1' && (m.type === 'render' || m.type === 'refused'), 30000);
+  assert.ok(answer, 'the draw is answered');
+  const get = (urlPath, headers = {}) => new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port: b.port, path: urlPath, headers }, (res) => { res.resume(); res.on('end', () => resolve(res.statusCode)); }).on('error', reject);
+  });
+  if (answer.type === 'refused') {
+    assert.equal(answer.reason, 'The PC has no Chrome or Edge the room can use. Install Chrome and try again.');
+  } else {
+    assert.equal(await get(answer.tiles[0].url), 401, 'no token, no tile');
+    assert.equal(await get(answer.tiles[0].url, { authorization: `Bearer ${token}` }), 200);
+  }
+  assert.equal(await get(`/api/items/${told.item.id}/v/1/tile/0.png?s=1&w=1024`), 401);
 });
