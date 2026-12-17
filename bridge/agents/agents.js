@@ -220,8 +220,16 @@ export function createAgents({
           if (dead !== null) await dead.close().catch(() => {});
         });
       },
-      turnEnd: ({ ok, stopped }) => {
-        texts.count = Math.max(0, texts.count - 1);
+      // A turn that someone else started (another Claude session wrote to this one): shown, spoken and counted like a turn of
+      // the room's own, but it never answers a card: only the person's answer message does.
+      outsideStart: (text) => {
+        enqueue(sessionId, async () => {
+          if (text) await notice(sessionId, 'A message from outside: ' + text);
+          apply(sessionId, { type: 'send' });
+        });
+      },
+      turnEnd: ({ ok, stopped, outside = false }) => {
+        if (!outside) texts.count = Math.max(0, texts.count - 1);
         const more = texts.count > 0; // a text that waited runs right after this turn (design decision 26)
         enqueue(sessionId, async () => {
           if (ok) crashes.set(sessionId, 0);

@@ -9,13 +9,20 @@ export const NAME_MAX = 60;
 export const SUMMARY_WAIT_MS = 70000;
 
 export const LABELS = Object.freeze({
-  open: 'Open', rename: 'Rename', duplicate: 'Duplicate', archive: 'Archive', delete: 'Delete', create: 'New room', confirm: 'Delete', keep: 'Keep',
+  open: 'Open', rename: 'Rename', duplicate: 'Duplicate', archive: 'Archive', delete: 'Delete', create: 'New Room', confirm: 'Delete', keep: 'Keep',
+  empty: 'A New Empty Room', summary: "This Room's Summary", cancelChoose: 'Cancel',
   carry: 'New room from here', make: 'Create room', back: 'Cancel', again: 'Try again', plain: 'Without context', tick: 'Yes', untick: 'No',
   cancelName: 'Back',
 });
 
 /** What the list shows while it waits for a typed name, above its one button, Back. */
 export const NAMING_LINE = "Type the name in the chat panel's message box.";
+
+/** The pop-up of the New Room button. */
+export const CHOOSE_WORDS = Object.freeze({
+  title: 'Start with:',
+  noAgent: "This room has no agent that can write its summary. Add an agent to this room first.",
+});
 
 /** The words of a new room from here. */
 export const CARRY_WORDS = Object.freeze({
@@ -79,6 +86,7 @@ export function createRoomsList({ ask, askText, cancelText, currentRoomId, onOpe
   let problem = '';
   let waiting = 0; // asks of the list that wait for an answer
   let naming = false; // the person is typing a name
+  let choosing = false; // the pop-up of New Room is open
   let confirm = null;
   let carry = null; // a new room from here: { name, fromRoomId, phase, summary, reason, ticked, token }
   let carries = 0;  // counts the asks for a summary, so that an answer for an older one counts for nothing
@@ -156,10 +164,32 @@ export function createRoomsList({ ask, askText, cancelText, currentRoomId, onOpe
     return act(made);
   }
 
+  /** The summary of this room can be asked for only when the room has an agent. */
+  const summaryPossible = () => { const here = rooms.find((room) => room.id === currentRoomId()); return !!here && here.agents > 0; };
+
   async function press(action, roomId) {
     if (naming) return action === 'cancelName' ? cancelText() !== false : false; // while a name is asked only Back counts
     if (waiting > 0) return false;
     if (carry) return pressCarry(action);
+    if (choosing) {
+      if (action === 'cancelChoose') { choosing = false; changed(); return true; }
+      if (action === 'empty') {
+        choosing = false;
+        changed();
+        return name('Name the new room', '', (text) => act({ type: 'room_create', name: text, context: null }));
+      }
+      if (action !== 'summary' || !summaryPossible()) return false;
+      choosing = false;
+      changed();
+      action = 'carry';
+    }
+    if (action === 'create') {
+      if (confirm) return false;
+      choosing = true;
+      problem = '';
+      changed();
+      return true;
+    }
     if (action === 'carry') {
       if (confirm) return false;
       return name('Name the new room', '', (text) => {
@@ -181,7 +211,6 @@ export function createRoomsList({ ask, askText, cancelText, currentRoomId, onOpe
       changed();
       return true;
     }
-    if (action === 'create') return name('Name the new room', '', (text) => act({ type: 'room_create', name: text, context: null }));
     const room = roomById(roomId);
     const row = room && rows().find((made) => made.id === roomId);
     if (!row || !row.actions.includes(action)) return false;
@@ -215,7 +244,7 @@ export function createRoomsList({ ask, askText, cancelText, currentRoomId, onOpe
   });
 
   return {
-    view: () => ({ rows: rows(), problem, busy: waiting > 0, naming, confirm: confirm ? { ...confirm } : null, carry: carry ? carryView(carry) : null }),
+    view: () => ({ rows: rows(), problem, busy: waiting > 0, naming, choosing: choosing ? { summaryOk: summaryPossible() } : null, confirm: confirm ? { ...confirm } : null, carry: carry ? carryView(carry) : null }),
     refresh,
     press,
     onChange(fn) { listeners.add(fn); return () => { listeners.delete(fn); }; },

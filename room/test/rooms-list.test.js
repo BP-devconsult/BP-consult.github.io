@@ -44,7 +44,7 @@ test('names are made plain and kept short', () => {
   assert.equal(cleanName('x'.repeat(70)).length, 60);
   assert.equal(cleanName('   '), '');
   assert.equal(cleanName(5), '');
-  assert.equal(LABELS.create, 'New room');
+  assert.equal(LABELS.create, 'New Room');
 });
 
 test('how long ago a room was used', () => {
@@ -132,13 +132,21 @@ test('rename, duplicate and archive send their message and read the list again',
 test('a new room asks for its name', async () => {
   const a = setup({ text: 'Launch' });
   assert.equal(await a.list.press('create'), true);
+  assert.deepEqual(a.list.view().choosing, { summaryOk: false });
+  assert.equal(await a.list.press('summary'), false); // grey: nothing happens
+  assert.equal(await a.list.press('cancelChoose'), true);
+  assert.equal(a.list.view().choosing, null);
+  assert.equal(await a.list.press('create'), true);
+  assert.equal(await a.list.press('empty'), true);
   assert.deepEqual(a.texts, [{ title: 'Name the new room', initial: '' }]);
   assert.deepEqual(a.asked[0], { type: 'room_create', name: 'Launch', context: null });
   const b = setup({ text: null });
-  assert.equal(await b.list.press('create'), false);
+  await b.list.press('create');
+  assert.equal(await b.list.press('empty'), false);
   assert.deepEqual(b.asked, []);
   const c = setup({ text: '   ' });
-  assert.equal(await c.list.press('create'), false);
+  await c.list.press('create');
+  assert.equal(await c.list.press('empty'), false);
   assert.deepEqual(c.asked, []);
   assert.equal(c.list.view().problem, 'That name is empty. Type a name with at least one letter.');
 });

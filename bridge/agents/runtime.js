@@ -57,7 +57,7 @@ import { check, fields, listOf, oneOf } from '../../shared/shape.js';
 
 /** The forms a runtime comes in. */
 export const RUNTIME_NAMES = Object.freeze(['sdk', 'fake', 'cli']);
-/** The permission levels: ask first, accept edits, no prompts. */
+/** The permission levels: ask first, accept edits, automatic. */
 export const PERMISSIONS = Object.freeze(['ask', 'edits', 'none']);
 /** The mode of the Agent SDK that each permission level stands for. */
 export const PERMISSION_MODES = Object.freeze({ ask: 'default', edits: 'acceptEdits', none: 'bypassPermissions' });

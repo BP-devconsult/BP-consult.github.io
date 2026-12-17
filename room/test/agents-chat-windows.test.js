@@ -50,22 +50,25 @@ function make() {
 }
 const history = (sessionId, messages, more) => ({ ok: true, message: { type: 'chat_history', rid: 'r1', sessionId, messages, more } });
 
-test('the layout of a window 0.6 m wide and 0.4 m high', () => {
+test('the layout of a window 0.6 m wide and 0.4 m high, and a bigger one gets more pixels, not bigger letters', () => {
   const want = {
-    w: 1024, h: 683, pad: 24, fontPx: 48, rowPx: 72, authorW: 200, textX: 224, textW: 688,
-    tools: { x: 24, y: 24, w: 976, h: 64 }, logTop: 104, logBottom: 547, rows: 6,
+    w: 1024, h: 683, pad: 24, fontPx: 30, rowPx: 46, authorW: 888, textX: 24, textW: 888,
+    tools: { x: 24, y: 20, w: 976, h: 60 }, logTop: 96, logBottom: 563, rows: 10,
     regions: [
-      { name: 'input', x: 24, y: 563, w: 976, h: 96 },
-      { name: 'scroll:up', x: 928, y: 104, w: 72, h: 72 },
-      { name: 'scroll:down', x: 928, y: 184, w: 72, h: 72 },
+      { name: 'input', x: 24, y: 579, w: 976, h: 80 },
+      { name: 'scroll:up', x: 928, y: 96, w: 72, h: 56 },
+      { name: 'scroll:down', x: 928, y: 160, w: 72, h: 56 },
     ],
   };
   assert.deepEqual(chatLayout([0.6, 0.4]), want);
-  assert.deepEqual(chatLayout([0.9, 0.6]), want);
-  const tall = chatLayout([0.6, 0.8]);
-  assert.equal(tall.h, 1365);
-  assert.equal(tall.rows, 15);
-  assert.equal(chatLayout([2.4, 0.3]).rows, 1);
+  const big = chatLayout([1.2, 0.8]);
+  assert.equal(big.w, 2048);
+  assert.equal(big.fontPx, 30);
+  assert.equal(big.rowPx, 46);
+  assert.ok(big.rows > want.rows * 1.9, 'twice the size shows about twice the lines');
+  assert.ok(big.textW > want.textW * 1.9, 'and longer lines');
+  assert.equal(chatLayout([0.6, 0.4], 1.5).fontPx, 45);
+  assert.equal(chatLayout([2.4, 0.3]).rows >= 1, true);
 });
 
 test('a point on the message line is the input, the rest is the log', () => {

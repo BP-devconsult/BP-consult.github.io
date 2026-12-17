@@ -42,7 +42,9 @@ export function splitText(text, width, measure = (line) => line.length) {
  *   max: entries kept; wrap: the widest line (0 = never split), in characters or in whatever `measure` counts.
  *   A text wider than that becomes several entries, the followers marked `cont: true`.
  */
-export function createChatLog({ max = 200, wrap = 0, measure } = {}) {
+export function createChatLog({ max = 200, wrap: wrapAt = 0, measure } = {}) {
+  let wrap = wrapAt;
+  let lastRows = [];
   const entries = [];
   const listeners = new Set();
   let count = 0;
@@ -83,6 +85,7 @@ export function createChatLog({ max = 200, wrap = 0, measure } = {}) {
      * A row that was in the last call with the same author and text keeps its lines and is not wrapped again.
      */
     replace(rows) {
+      lastRows = rows;
       const before = entries.map((e) => `${e.author}\u0000${e.text}\u0000${e.cont ? 1 : 0}`);
       count = 0;
       const held = new Map();
@@ -106,6 +109,17 @@ export function createChatLog({ max = 200, wrap = 0, measure } = {}) {
       if (same) return false;
       changed('lines');
       return true;
+    },
+
+    /**
+     * The lines come out wider or narrower (the window was resized): every row of the last `replace` is wrapped anew to `width`.
+     * The offset is kept, held to the entries there are. Returns true when the lines changed.
+     */
+    rewrap(width) {
+      if (width === wrap) return false;
+      wrap = width;
+      linesBefore = new Map();
+      return this.replace(lastRows);
     },
 
     /** The `rows` entries in the window, oldest first, counted from the whole row at or under the offset. */

@@ -59,7 +59,7 @@ test('the model button goes round the three models', () => {
   assert.equal(tools.press(A, 'model').model, 'claude-opus-5-5');
 });
 
-test('one press can never reach No prompts', () => {
+test('one press can never reach Automatic', () => {
   const { tools, env, set } = make();
   assert.deepEqual(tools.press(A, 'level'), { type: 'agent_set', agentId: A, permission: 'edits' });
   set({ permission: 'edits' });
@@ -68,7 +68,7 @@ test('one press can never reach No prompts', () => {
   assert.equal(env.sent.length, before);
   assert.equal(tools.armed(A), true);
   assert.deepEqual(tools.buttons(A)[3], { tool: 'level', text: 'Press again', warn: true });
-  assert.deepEqual(env.notices.at(-1), ['No prompts?', 'Press the red button again to let Ada work without asking you first. Press anything else to keep it as it is.']);
+  assert.deepEqual(env.notices.at(-1), ['Automatic?', 'Automatic: Ada never asks you first. Press the red button again to switch it on. Press anything else to keep it as it is.']);
   env.t += 600;
   assert.deepEqual(tools.press(A, 'level'), { type: 'agent_set', agentId: A, permission: 'none' });
   assert.equal(tools.armed(A), false);
@@ -112,10 +112,10 @@ test('a press that could not be sent counts as not made', () => {
   assert.equal(tools.armed(A), true);
 });
 
-test('No prompts wears red', () => {
+test('Automatic wears red', () => {
   const { tools, set } = make();
   set({ permission: 'none' });
-  assert.deepEqual(tools.buttons(A)[3], { tool: 'level', text: 'No prompts', warn: true });
+  assert.deepEqual(tools.buttons(A)[3], { tool: 'level', text: 'Automatic', warn: true });
 });
 
 test('a press that could not be sent leaves an armed agent armed', () => {
@@ -164,7 +164,7 @@ test('a press of anything else takes the arming back and tells the listeners', (
   assert.deepEqual(told, [], 'nothing armed: nobody is told');
 });
 
-test('two presses of the level button in a row still reach No prompts', () => {
+test('two presses of the level button in a row still reach Automatic', () => {
   const { tools, env, set } = make();
   set({ permission: 'edits' });
   assert.equal(tools.press(A, 'level'), null);

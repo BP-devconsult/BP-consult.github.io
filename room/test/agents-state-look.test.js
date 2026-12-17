@@ -81,8 +81,8 @@ test('the chimes are short and soft, and each has a shape of its own', () => {
   assert.notEqual(CHIMES.blocked.length, CHIMES.done.length);
 });
 
-test('No prompts wears a red label, the other levels wear none', () => {
-  assert.deepEqual(labelOf('none'), { text: 'No prompts', color: '#e5484d' });
+test('Automatic wears a red label, the other levels wear none', () => {
+  assert.deepEqual(labelOf('none'), { text: 'Automatic', color: '#e5484d' });
   for (const level of ['ask', 'edits', undefined, 'NONE']) assert.equal(labelOf(level), null);
 });
 

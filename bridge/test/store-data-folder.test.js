@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { linkDir } from './links.js';
 import os from 'node:os';
 import path from 'node:path';
 import { findDataFolder, prepareDataFolder, setAsideLine, TRYOUT_FOLDER } from '../store/data-folder.js';
@@ -59,8 +60,8 @@ test('a data folder inside the checkout is refused, through a link and through .
   fs.mkdirSync(path.join(checkout, 'bridge'), { recursive: true });
   fs.mkdirSync(path.join(checkout, 'sub'));
   fs.mkdirSync(path.join(tmp, 'outside'));
-  fs.symlinkSync(path.join(checkout, 'sub'), path.join(tmp, 'link-in'), 'dir');
-  fs.symlinkSync(path.join(tmp, 'outside'), path.join(checkout, 'out'), 'dir');
+  linkDir(path.join(checkout, 'sub'), path.join(tmp, 'link-in'));
+  linkDir(path.join(tmp, 'outside'), path.join(checkout, 'out'));
   const refused = [
     path.join(checkout, 'bridge', 'data'),
     checkout,
@@ -140,7 +141,7 @@ test('a link that points nowhere cannot be resolved', (t) => {
   fs.mkdirSync(path.join(tmp, 'out'));
   fs.mkdirSync(path.join(tmp, 'co'));
   try {
-    fs.symlinkSync(path.join(tmp, 'co', 'new'), path.join(tmp, 'out', 'dang'), 'dir');
+    linkDir(path.join(tmp, 'co', 'new'), path.join(tmp, 'out', 'dang'));
   } catch {
     t.skip('this system does not allow links');
     return;

@@ -286,7 +286,7 @@ test('start fresh gives a new empty chat and keeps the old one', async (t) => {
   assert.equal((await m.agents.fresh('ss_zzzzzzzzzz')).ok, false);
 });
 
-test('set changes the model and the level for the next turn, and refuses No prompts from the phone', async (t) => {
+test('set changes the model and the level for the next turn, and refuses Automatic from the phone', async (t) => {
   const m = setup(t);
   await m.ready;
   const { agent, session } = await m.begin();

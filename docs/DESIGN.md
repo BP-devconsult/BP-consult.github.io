@@ -110,7 +110,7 @@ Agent tools:
 - Each VR agent is a Claude Code session run by the bridge through the Claude Agent SDK, signed in with your Claude plan.
 - Each agent has its own permission level, set by voice or on the settings panel, and changeable any time.
 - Approval requests appear in the room; approve or deny by pinch, button or voice.
-- Switching an agent to "No prompts" takes two presses on its level button, and only from the headset; while it is on, the orb wears a red "No prompts" label (built in 3A.1).
+- Switching an agent to "Automatic" takes two presses on its level button, and only from the headset; while it is on, the orb wears a red "Automatic" label (built in 3A.1).
 
 How the agents, their cards and the rooms were built in stage 3A.1, and what was decided along the way, is in [DESIGN-3A1.md](DESIGN-3A1.md).
 

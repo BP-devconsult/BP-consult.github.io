@@ -369,7 +369,7 @@ test('a lost connection leaves the agent working and the chat whole', async (t) 
   assert.equal(lastOf(lastOf(other.sent).messages).text, LONG_ANSWER);
 });
 
-test('No prompts cannot be set from the phone', async (t) => {
+test('Automatic cannot be set from the phone', async (t) => {
   const w = setup(t);
   await w.ready;
   const conn = w.connect();
@@ -456,31 +456,25 @@ test('a heard allow answers the card of the open room, not one left behind in an
   assert.equal(of(conn, 'show_text').length, notes);
 });
 
-test('with a chat left behind in another room, stop, start fresh and use are answered like a message with no chat picked', async (t) => {
+test('with a chat left behind in another room, stop, start fresh and use reach the one agent of the room that is open, not the one left behind', async (t) => {
   const { w, conn, ada } = await twoRooms(t);
   await w.ask(conn, { type: 'chat', text: 'forever' });
   await w.advance(1_000);
   conn.roomId = OTHER;
   const model = w.agents.agentOf(ada.sessionId).model;
-  for (const words of ['stop', 'start fresh', 'use sonnet']) {
-    await w.heard(conn, words);
-    assert.deepEqual(lastOf(of(conn, 'say')), { type: 'say', agent: 'bridge', text: noChatLine(words) });
-  }
+  for (const words of ['stop', 'start fresh', 'use sonnet']) await w.heard(conn, words);
   assert.equal(w.sessions.get(ada.sessionId).state, 'working');
   assert.equal(w.agents.agentOf(ada.sessionId).model, model);
   assert.equal(w.sessions.list(ROOM).length, 1);
 });
 
-test('a sentence heard with a chat left behind goes to no agent and says so', async (t) => {
+test('a sentence heard with a chat left behind goes to the one agent of the open room, never to the one left behind', async (t) => {
   const { w, conn, ada, bo } = await twoRooms(t);
   conn.roomId = OTHER;
-  const notes = of(conn, 'show_text').length;
-  const before = of(conn, 'chat_message').length;
   await w.heard(conn, 'write the report');
-  assert.deepEqual(lastOf(of(conn, 'say')), { type: 'say', agent: 'bridge', text: noChatLine('write the report') });
-  assert.equal(of(conn, 'show_text').length, notes);
-  assert.equal(of(conn, 'chat_message').length, before);
-  for (const id of [ada.sessionId, bo.sessionId]) assert.equal((await w.sessions.page(id, null)).messages.length, 0);
+  await w.advance(1_000);
+  assert.equal((await w.sessions.page(ada.sessionId, null)).messages.length, 0);
+  assert.ok((await w.sessions.page(bo.sessionId, null)).messages.length > 0, 'the only agent of that room got it');
 });
 
 test('back in the first room the chat counts again', async (t) => {

@@ -99,7 +99,7 @@ test('covers never throws on what does not fit', () => {
   assert.equal(broken.covers({ agentId: A, cwd: CWD, request: WRITE }), false);
 });
 
-test('No prompts only from the headset, the other levels from anywhere', () => {
+test('Automatic only from the headset, the other levels from anywhere', () => {
   assert.equal(levelProblem('none', 'headset'), null);
   assert.equal(levelProblem('none', 'phone'), LEVEL_REASONS.headsetOnly);
   assert.equal(levelProblem('none', undefined), LEVEL_REASONS.headsetOnly);

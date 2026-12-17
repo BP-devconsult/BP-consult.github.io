@@ -16,30 +16,42 @@ export const INPUT_ROOM = 40;
 
 const WIDTH = 1024;
 const PAD = 24;
-const ROW = 72;
-const INPUT_HEIGHT = 96;
+const ROW = 46;
+const FONT = 30;
+/** The speaker's name: a small line at the top of the first row of a message, the words under it. */
+export const NAME_FONT = 16;
+const INPUT_HEIGHT = 80;
+/** A window of this width (meters) is WIDTH pixels wide; a wider one gets more pixels, never bigger letters. */
+export const DEFAULT_WIDTH_M = 0.6;
+const PX_PER_M = WIDTH / DEFAULT_WIDTH_M;
+const MAX_CANVAS_W = 3072;
 
 /**
- * Where things are on a chat window's canvas, in canvas pixels. It depends only on the window's shape.
+ * Where things are on a chat window's canvas, in canvas pixels. It depends only on the window's shape and the text size: a
+ * bigger window has a bigger canvas with the same letters, so it shows more lines and longer lines.
  * @param {[number, number]} size the window's width and height in meters
+ * @param {number} [textSize] 1 = the usual letters; the text-size control moves it
  */
-export function chatLayout(size) {
-  const h = Math.round((WIDTH * size[1]) / size[0]);
-  const logTop = 104;
+export function chatLayout(size, textSize = 1) {
+  const w = Math.max(512, Math.min(MAX_CANVAS_W, Math.round(size[0] * PX_PER_M)));
+  const h = Math.max(256, Math.round((w * size[1]) / size[0]));
+  const fontPx = Math.round(FONT * textSize);
+  const rowPx = Math.round(ROW * textSize);
+  const logTop = 96;
   const logBottom = h - PAD - INPUT_HEIGHT - 16;
   // The two scroll buttons stand one over the other at the top of the log's right edge (a card or a trouble notice grows from
   // the bottom), a row high each, or less when the log is lower than two rows; the text ends a gap left of them.
   const arrowW = 72;
   const arrowGap = 8;
-  const arrowH = Math.max(1, Math.min(ROW, Math.floor((logBottom - logTop - arrowGap) / 2)));
-  const arrowX = WIDTH - PAD - arrowW;
+  const arrowH = Math.max(1, Math.min(Math.max(rowPx, 56), Math.floor((logBottom - logTop - arrowGap) / 2)));
+  const arrowX = w - PAD - arrowW;
   return {
-    w: WIDTH, h, pad: PAD, fontPx: 48, rowPx: ROW, authorW: 200, textX: 224, textW: arrowX - 16 - 224,
-    tools: { x: 24, y: 24, w: 976, h: 64 },
+    w, h, pad: PAD, fontPx, rowPx, authorW: arrowX - 16 - PAD, textX: PAD, textW: arrowX - 16 - PAD,
+    tools: { x: PAD, y: 20, w: w - 2 * PAD, h: 60 },
     logTop, logBottom,
-    rows: Math.max(1, Math.floor((logBottom - logTop) / ROW)),
+    rows: Math.max(1, Math.floor((logBottom - logTop) / rowPx)),
     regions: [
-      { name: 'input', x: PAD, y: h - PAD - INPUT_HEIGHT, w: 976, h: INPUT_HEIGHT },
+      { name: 'input', x: PAD, y: h - PAD - INPUT_HEIGHT, w: w - 2 * PAD, h: INPUT_HEIGHT },
       { name: 'scroll:up', x: arrowX, y: logTop, w: arrowW, h: arrowH },
       { name: 'scroll:down', x: arrowX, y: logTop + arrowH + arrowGap, w: arrowW, h: arrowH },
     ],
@@ -116,6 +128,12 @@ export function createChatWindows(env) {
 
   const chats = {
     /** Opens the window of an agent: its log is filled, titled, and its newest page asked for (a window that cannot ask yet asks when the roster learns its agent's sessions). */
+    /** The window was resized: it shows `rows` rows now. */
+    resized(placementId, rows) {
+      const w = windows.get(placementId);
+      if (w) w.rows = rows;
+    },
+
     open(placementId, agentId, rows) {
       if (windows.has(placementId)) return;
       windows.set(placementId, { agentId, rows, log: makeLog(placementId), input: null, asked: false });

@@ -443,3 +443,6 @@ async function stopBridge() {
   process.exit(ok ? 0 : 1);
 }
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(signal, stopBridge);
+// Windows cannot send a stop signal to another program (the tests would only kill it): with BRIDGE_STOP_ON_STDIN=1 the word
+// "stop" on standard input stops the bridge the same way. Never set by the shortcut or the start script.
+if (process.env.BRIDGE_STOP_ON_STDIN === '1') process.stdin.on('data', (d) => { if (/stop/.test(String(d))) stopBridge(); });

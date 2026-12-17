@@ -11,6 +11,8 @@ import { BUTTON_H_M, HEAD_M, NAME_TEXT_M, NEW_W_M, PAD_M, ROOMS_SIZE, lineChars,
 const GROUND = '#1d1f24';
 const BUTTON_FILL = '#3a3f4b';
 const INK = { name: '#fafaf7', line: '#b9bdc6', problem: '#ffb4a8' };
+const BUTTON_OFF = '#2e3036';
+const BUTTON_OFF_INK = '#7b808a';
 const BUTTON_INK = '#fafaf7';
 const TEXT_PX_PER_M = 1000;
 const LABEL_W_PX = 208;
@@ -196,7 +198,7 @@ export class RoomsWindowSystem extends createSystem({}) {
         entry.roomId = spec.roomId;
         entry.mesh.position.set(spec.center[0], spec.center[1], spec.center[2]);
         entry.mesh.scale.set(spec.size[0], spec.size[1], 1);
-        this.drawLabel(entry, spec.label);
+        this.drawLabel(entry, spec.label, spec.size, spec.disabled === true);
       }
       this.touchable(entry, entry.shown && rec.visible !== false);
     }
@@ -224,17 +226,28 @@ export class RoomsWindowSystem extends createSystem({}) {
     rec.texture.needsUpdate = true;
   }
 
-  drawLabel(entry, label) {
-    if (label === entry.label) return;
-    entry.label = label;
+  /** The label is drawn for the button's real shape: the canvas is stretched over the button, so the letters are drawn the other way stretched, and shrunk to fit. */
+  drawLabel(entry, label, size = [LABEL_W_PX / LABEL_H_PX, 1], disabled = false) {
+    const key = label + '|' + size[0].toFixed(3) + '|' + size[1].toFixed(3) + '|' + (disabled ? 1 : 0);
+    if (key === entry.label) return;
+    entry.label = key;
     const g = entry.canvas.getContext('2d');
-    g.fillStyle = BUTTON_FILL;
+    g.fillStyle = disabled ? BUTTON_OFF : BUTTON_FILL;
     g.fillRect(0, 0, LABEL_W_PX, LABEL_H_PX);
-    g.fillStyle = BUTTON_INK;
-    g.font = `bold ${Math.round(LABEL_H_PX * 0.5)}px sans-serif`;
+    g.fillStyle = disabled ? BUTTON_OFF_INK : BUTTON_INK;
+    const squeeze = (size[0] / size[1]) / (LABEL_W_PX / LABEL_H_PX); // how much wider the button is than the canvas
+    g.save();
+    g.translate(LABEL_W_PX / 2, LABEL_H_PX / 2 + 1);
+    g.scale(1 / squeeze, 1);
+    let px = Math.round(LABEL_H_PX * 0.5);
+    g.font = `bold ${px}px sans-serif`;
+    const room = LABEL_W_PX * squeeze * 0.92;
+    const width = g.measureText(label).width;
+    if (width > room) { px = Math.max(8, Math.floor(px * room / width)); g.font = `bold ${px}px sans-serif`; }
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.fillText(label, LABEL_W_PX / 2, LABEL_H_PX / 2 + 1);
+    g.fillText(label, 0, 0);
+    g.restore();
     entry.texture.needsUpdate = true;
   }
 

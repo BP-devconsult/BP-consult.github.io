@@ -174,7 +174,7 @@ export function createFakeSdk({ timer, proc = process }) {
     // `two tools`: one assistant message with two tool calls. The first ends at once (its result comes as a `user` message);
     // the second asks the person and waits for the answer, then its result comes too.
     const twoTools = async (t) => {
-      const file = path.join(options.cwd, 'notes.txt');
+      const file = `${options.cwd}/notes.txt`;
       out.push({ type: 'assistant', parent_tool_use_id: null, message: { role: 'assistant', content: [
         { type: 'tool_use', id: 'toolu_a', name: 'Read', input: { file_path: file } },
         { type: 'tool_use', id: 'toolu_b', name: 'Write', input: { file_path: file, content: 'Hello.' } },
@@ -204,7 +204,7 @@ export function createFakeSdk({ timer, proc = process }) {
     // not say that the real SDK withdraws a card when its process dies), then its process exits; with `askEnds: 'silence'` it
     // says nothing more, ever, and only the bridge can end the wait.
     const askThenEnd = async (t) => {
-      const file = path.join(options.cwd, 'notes.txt');
+      const file = `${options.cwd}/notes.txt`;
       options.canUseTool('Write', { file_path: file, content: 'Hello.' }, { signal: new AbortController().signal, toolUseID: 'toolu_3' }).catch(() => {});
       await sleep(t, 0);
       if (t.over) return false;
@@ -238,10 +238,10 @@ export function createFakeSdk({ timer, proc = process }) {
         case 'ask then end': return askThenEnd(t);
         case 'compact': return compact(t);
         case 'approve':
-          return asking(t, 'I would like to write notes.txt.', 'Write', { file_path: path.join(options.cwd, 'notes.txt'), content: 'Hello.' },
+          return asking(t, 'I would like to write notes.txt.', 'Write', { file_path: `${options.cwd}/notes.txt`, content: 'Hello.' },
             'I wrote notes.txt.', 'I did not write notes.txt.', mode === 'default');
         case 'approve elsewhere':
-          return asking(t, 'I would like to write notes.txt.', 'Write', { file_path: path.join(options.additionalDirectories[0], 'notes.txt'), content: 'Hello.' },
+          return asking(t, 'I would like to write notes.txt.', 'Write', { file_path: `${options.additionalDirectories[0]}/notes.txt`, content: 'Hello.' },
             'I wrote notes.txt.', 'I did not write notes.txt.', mode === 'default');
         case 'risky':
           return asking(t, 'I would like to run a command.', 'Bash', { command: 'rm -rf old-build', description: 'Delete the folder old-build.' },

@@ -4,8 +4,8 @@ import { PERMISSIONS } from './runtime.js';
 
 /** The reasons for a level that cannot be set, as a person reads them. */
 export const LEVEL_REASONS = Object.freeze({
-  unknown: 'That permission level is not known. Pick Ask, Edits OK or No prompts.',
-  headsetOnly: 'Only the headset can switch on No prompts. Put on the headset and switch it on there.',
+  unknown: 'That permission level is not known. Pick Ask, Edits OK or Automatic.',
+  headsetOnly: 'Only the headset can switch on Automatic. Put on the headset and switch it on there.',
 });
 
 /**

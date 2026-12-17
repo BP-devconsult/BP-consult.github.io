@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { linkDir } from './links.js';
 import os from 'node:os';
 import path from 'node:path';
 import { createFolderRule, SHUT } from '../agents/folders.js';
@@ -42,8 +43,8 @@ function realSetting(t) {
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const real = fs.realpathSync(tmp);
   for (const d of ['projects/app', 'secret', 'code/bridge', 'data']) fs.mkdirSync(path.join(tmp, d), { recursive: true });
-  fs.symlinkSync(path.join(tmp, 'secret'), path.join(tmp, 'projects', 'out'), 'dir');
-  fs.symlinkSync(path.join(tmp, 'code'), path.join(tmp, 'projects', 'code'), 'dir');
+  linkDir(path.join(tmp, 'secret'), path.join(tmp, 'projects', 'out'));
+  linkDir(path.join(tmp, 'code'), path.join(tmp, 'projects', 'code'));
   const rule = createFolderRule({ folders: [path.join(tmp, 'projects')], dataDir: path.join(tmp, 'data'), checkout: path.join(tmp, 'code') });
   return { tmp, real, rule };
 }

@@ -26,7 +26,7 @@ async function until(what, ms = 8000) {
 
 /** Starts server.js with the config file; `stop(signal)` sends the signal and waits for the process to end. */
 async function startBridge(t, configFile) {
-  const child = spawn(process.execPath, [path.join(here, '..', 'server.js')], { env: { ...process.env, BRIDGE_CONFIG: configFile }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [path.join(here, '..', 'server.js')], { env: { ...process.env, BRIDGE_CONFIG: configFile, BRIDGE_STOP_ON_STDIN: '1' }, stdio: ['pipe', 'pipe', 'pipe'] });
   let out = '';
   child.stdout.on('data', (d) => { out += d; });
   child.stderr.on('data', (d) => { out += d; });
@@ -38,7 +38,7 @@ async function startBridge(t, configFile) {
     port,
     out: () => out,
     code: () => out.match(/Pairing code: ([A-Z0-9]{8})/g).pop().slice(-8),
-    stop: async (signal = 'SIGTERM') => { child.kill(signal); await gone; },
+    stop: async (signal = 'SIGTERM') => { if (signal !== 'SIGKILL' && process.platform === 'win32') child.stdin.write('stop\n'); else child.kill(signal); await gone; },
   };
 }
 
@@ -285,11 +285,10 @@ test('one evening with the stand-in agent', { timeout: 180_000 }, async (t) => {
     assert.ok(!main.messages.some((m) => m.type === 'request_closed' && m.state === 'allowed'));
     assert.ok(!main.messages.some((m) => m.type === 'chat_message' && m.message.text === RISKY_ALLOWED));
     const i = main.mark();
-    main.send({ type: 'chat', text: 'approve' });
-    const line = await main.find((m) => m.type === 'say' && main.messages.indexOf(m) >= i, 3000);
-    assert.deepEqual(line, { type: 'say', agent: 'bridge', text: noChatLine('approve') });
-    await sleep(1000);
-    assert.ok(!main.since(i).some((m) => m.type === 'request' || m.type === 'chat_message'), 'it reached no agent');
+    // After the restart the headset has picked no window yet, but the room remembers the chat it spoke with last: the words go there.
+    main.send({ type: 'chat', text: 'hello' });
+    assert.ok(await main.find((m) => m.type === 'chat_message' && m.sessionId === S2 && main.messages.indexOf(m) >= i, 5000), 'it reached the agent it spoke with last');
+    assert.ok(!main.since(i).some((m) => m.type === 'request'), 'and no card came of it');
     // Taking out the rule that a waiting card comes back withdrawn (Task 205's `load`) leaves the card in `requests`
     // of `room_state`, and the check on `opened.requests` fails there.
   });

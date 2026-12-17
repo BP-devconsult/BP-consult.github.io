@@ -114,7 +114,7 @@ test('what the headset check quotes from the room is what the room says', () => 
   for (const [said, inCode = said] of [['Type a message'], ['New agent'], ['Pull the trigger here to type a name.'], ['Start'], ['Pull the trigger here to type.'],
     ['Ada asks for your OK.', ' asks for your OK.'], ['Allow'], ['Deny'], ['Always allow in this folder'], ['Answer in your own words'],
     ['Take a careful look: this can delete things or run a command on your computer.'], ['Stop'], ['Model: Sonnet', 'Model: '], ['Ask first'], ['Edits OK'],
-    ['No prompts?'], ['Press again'], ['No prompts'], ['Folders'], ['Folders for Ada', 'Folders for '], ['its own folder'], ['It works there from your next message.'],
+    ['Automatic?'], ['Press again'], ['Automatic'], ['Folders'], ['Folders for Ada', 'Folders for '], ['its own folder'], ['It works there from your next message.'],
     ['Rooms'], ['New room from here'], ['Take this summary into the new room.'], ['"Yes"', "tick: 'Yes', untick: 'No'"], ['Try again'], ['Create room'], ['Open'],
     ['You are in the room "Launch" now.', 'You are in the room "'], ['You are in the home room already.'], ['Rename'], ['Duplicate'], ['Archive'], ['Delete'],
     ['Delete this room?'], ['Keep'], ['Agents'], ['Forget all devices'], ['Yes, forget them'], ['Stop waiting'], ['needs you'], ['working'], ['done']]) {
@@ -149,7 +149,7 @@ test('the headset check asks for what only a Quest can show about stage 3A.1', (
     ['6. **A card that waits.**', '7. **A risky card, answered by voice.**', [['Allow by hand', /"Allow"/], ['a whole minute', /one whole minute/]]],
     ['7. **A risky card, answered by voice.**', '8. **Always allow.**', [['by voice (rule X-7)', /Say "deny"/], ['a misheard word goes to Ada and is said again', /go to Ada as a message[^\n]*say "deny" again/]]],
     ['10. **Stop.**', '11. **Model and permission level.**', [['by voice', /say "stop"/], ['by hand', /press "Stop"/], ['in two seconds', /two seconds/], ['before any answer', /before any answer/]]],
-    ['11. **Model and permission level.**', '12. **Another folder.**', [['no prompts', /"No prompts"/], ['the red label', /red label/]]],
+    ['11. **Model and permission level.**', '12. **Another folder.**', [['automatic', /"Automatic"/], ['the red label', /red label/]]],
     ['12. **Another folder.**', '13. **Windows.**', [['the button', /press "Folders"/], ['the rule covers the own folder only', /only Ada's own folder/]]],
     ['13. **Windows.**', '14. **Rooms.**', [['the small orb', /small orb/]]],
     ['14. **Rooms.**', '15. **Start fresh.**', [['by voice', /Say "new room"/], ['by hand (rule X-7)', /press "Rooms"/], ['a word goes to Ada', /goes to Ada/], ['delete asks first', /"Delete this room\?"/]]],

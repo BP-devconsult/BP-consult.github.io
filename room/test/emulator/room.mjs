@@ -5,7 +5,7 @@
 //   load     the built page loads from the bridge with no errors and reports that it is ready
 //   spaces   changing the space changes the sky that is drawn
 //   orb      the orb is in its place and grows with the level it is given or with a source it follows
-//   agentorb the orb shows each of the six agent states by its ring color, motion and icon, the words under it, the red label for No prompts, and a chime that never plays while the person talks
+//   agentorb the orb shows each of the six agent states by its ring color, motion and icon, the words under it, the red label for Automatic, and a chime that never plays while the person talks
 //   floor    the floor is drawn in the colour of the space and can be switched off
 //   panel    the chat panel shows what is said, the status and the message bar, and knows when a ray is on the bar
 //   enter    three quick presses of Enter VR start one session, and the panel then tells once how the room is
@@ -125,7 +125,7 @@ const modes = {
     check('showing never chimes', (await page.evaluate(() => window.room._test.orb.chimed)).length === 0);
     await show('idle', 'none');
     await sleep(200);
-    check('No prompts wears the red label', (await look()).label === 'No prompts');
+    check('Automatic wears the red label', (await look()).label === 'Automatic');
     await show('idle', 'ask');
     await sleep(200);
     check('the label goes with the level', (await look()).label === '');

@@ -4,7 +4,7 @@
 //   chats    a chat window per agent on its frame: what the bridge sends shows in it, a press picks it, the trigger on its message line opens the typing to it
 //   orbs     every chat window carries a small orb of its own agent at the left end of its title bar, with the six looks of the big orb, within the drawing budget
 //   cards    a waiting card stands on its agent's chat window; Allow, Deny, a choice and your own words each send their answer, and nothing else ever does
-//   tools    the chat window's Stop, Start fresh, model, level and Folders buttons send their message; No prompts takes two presses and wears red
+//   tools    the chat window's Stop, Start fresh, model, level and Folders buttons send their message; Automatic takes two presses and wears red
 //   start    New agent in Settings lists the bridge's folders and the models; Start sends the agent's name, folder and model, and its chat window opens in front of you
 //   folders  Folders on a chat window opens the page that lists the bridge's folders by name; a press asks the bridge to open one to that agent, and its slot then reads open
 //   live-start    New agent in Settings starts a stand-in agent in a folder of the bridge's list; its chat window opens in front of you and the bridge keeps it
@@ -532,7 +532,7 @@ modes.tools = async function tools() {
   await pull();
   await sleep(300);
   const look = await page.evaluate(() => window.room._test.orb.agentLookNow());
-  check('one press cannot reach No prompts, two can, and the orb wears the red label', armed === 'Press again' && quiet && second && look?.label === 'No prompts', JSON.stringify([armed, quiet, second, look]));
+  check('one press cannot reach Automatic, two can, and the orb wears the red label', armed === 'Press again' && quiet && second && look?.label === 'Automatic', JSON.stringify([armed, quiet, second, look]));
 
   // Armed, then a press on the chat's text: the arming is taken back, and the next press on the level button only arms again.
   await receive(agentRecord({ model: 'claude-sonnet-5-5', permission: 'edits' }));
@@ -545,7 +545,7 @@ modes.tools = async function tools() {
   const back = (await shown(C)).tools[3];
   await pressTool('level');
   const onlyArmed = (await shown(C)).tools[3];
-  check('a press on the chat takes an armed No prompts back, and the level button then only arms',
+  check('a press on the chat takes an armed Automatic back, and the level button then only arms',
     armedAgain === 'Press again' && back === 'Edits OK' && onlyArmed === 'Press again' && (await changes()) === before,
     JSON.stringify([armedAgain, back, onlyArmed, before, await changes()]));
 

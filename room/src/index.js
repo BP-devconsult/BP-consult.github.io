@@ -291,7 +291,7 @@ settings.bind({
 handle.bind({ storage: window.localStorage, notice: (title, body) => panel.notice(title, body) });
 const keeper = createWindowKeeper({ model: windows, frames, send: (message) => link.send(message), later: (ms, fn) => setTimeout(fn, ms), now: () => performance.now() });
 for (const type of keeper.types) link.on(type, keeper.take);
-const switcher = createSwitcher({ ask: link.ask, flush: keeper.flush, homeRoomId: () => link.homeRoomId, currentRoomId: () => windows.roomId, notice: (title, body) => panel.notice(title, body), openRoomsList: () => roomsWindow.open() });
+const switcher = createSwitcher({ ask: link.ask, flush: keeper.flush, homeRoomId: () => link.homeRoomId, currentRoomId: () => windows.roomId, notice: (title, body) => panel.notice(title, body), openRoomsList: (how) => { const id = roomsWindow.open(); if (id !== null && how?.chooseNew) roomsWindow.list.press('create', null); return id; } });
 link.on('command', (message) => switcher.command(message));
 roomsWindow.bind({ model: windows, frames, ask: link.ask, askText: (question) => textTarget.askText(question), cancelText: () => textTarget.cancel(), currentRoomId: () => windows.roomId, onOpen: (roomId) => switcher.open(roomId) });
 const s13Judge = s13 ? createS13Judge() : null;

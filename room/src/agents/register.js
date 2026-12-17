@@ -70,7 +70,7 @@ export function registerAgents(world, parts) {
     notice: (title, body) => panel.notice(title, body),
     folders: (agentId) => { settings.open(); settings.setPage('folders'); folderPicker.load(agentId); },
   });
-  // An armed "No prompts" is taken back by the next press of anything else in the room (the notice says so); no timer does it.
+  // An armed "Automatic" is taken back by the next press of anything else in the room (the notice says so); no timer does it.
   afterAnyPress(() => tools.pressedElsewhere());
   const startForm = createStartForm({
     ask: (message, options) => { note(message); return ask(message, options); },

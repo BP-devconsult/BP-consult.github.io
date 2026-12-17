@@ -16,19 +16,19 @@ const texts = (placed) => placed.lines.map((l) => l.text);
 
 test('an approval card stands above the message line with its buttons in two rows', () => {
   const placed = cardLayout(L, cardOf(req(), 'Ada'), false, measure);
-  assert.equal(placed.top, 107);
+  assert.equal(placed.top, 123);
   assert.equal(placed.height, 440);
   assert.deepEqual(texts(placed), [
     'Ada asks for your OK.', 'Edit notes.md', 'In C:\\Users\\you\\projects\\notes',
     'Press Allow or Deny, or say "allow" or "deny".', 'To say why you deny it, answer in your own',
   ]);
-  assert.deepEqual(placed.lines.map((l) => l.y), [127, 175, 223, 271, 319]);
+  assert.deepEqual(placed.lines.map((l) => l.y), [143, 191, 239, 287, 335]);
   assert.deepEqual(placed.lines.map((l) => l.bold), [true, false, false, false, false]);
   assert.deepEqual(placed.buttons, [
-    { press: 'allow', text: 'Allow', x: 44, y: 383, w: 148, h: 64, highlighted: true },
-    { press: 'deny', text: 'Deny', x: 208, y: 383, w: 128, h: 64, highlighted: false },
-    { press: 'always', text: 'Always allow in this folder', x: 352, y: 383, w: 588, h: 64, highlighted: false },
-    { press: 'own', text: 'Answer in your own words', x: 44, y: 463, w: 528, h: 64, highlighted: false },
+    { press: 'allow', text: 'Allow', x: 44, y: 399, w: 148, h: 64, highlighted: true },
+    { press: 'deny', text: 'Deny', x: 208, y: 399, w: 128, h: 64, highlighted: false },
+    { press: 'always', text: 'Always allow in this folder', x: 352, y: 399, w: 588, h: 64, highlighted: false },
+    { press: 'own', text: 'Answer in your own words', x: 44, y: 479, w: 528, h: 64, highlighted: false },
   ]);
 });
 
@@ -74,9 +74,9 @@ test('a sent card says so in place of the warning', () => {
 });
 
 test('a small window still shows the title, the summary and the buttons', () => {
-  const small = chatLayout([0.9, 0.3]);
+  const small = chatLayout([0.6, 0.2]);
   assert.equal(small.h, 341);
-  assert.equal(small.logBottom, 205);
+  assert.equal(small.logBottom, 221);
   const card = cardOf(req({ risky: true }), 'Ada');
   const placed = cardLayout(small, card, false, measure);
   assert.deepEqual(texts(placed), [

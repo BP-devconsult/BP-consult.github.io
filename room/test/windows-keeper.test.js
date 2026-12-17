@@ -172,16 +172,16 @@ test('a closed window is removed at once, and its waiting place is dropped', () 
   assert.equal(e.keeper.stats().waiting, 0);
 });
 
-test('a place the bridge cannot take now is not sent again', () => {
+test('a place the bridge cannot take now is kept and sent again later, never lost', () => {
   const e = setup();
   e.answer = false;
   e.model.move(A, [0.1, 1.4, -1], [0, 0, 0, 1]);
-  assert.deepEqual(e.keeper.stats(), { sent: 0, unsent: 1, waiting: 0, dropped: 0 });
-  assert.equal(e.timers.length, 0);
+  assert.equal(e.keeper.stats().unsent, 1);
+  assert.equal(e.keeper.stats().waiting, 1);
   e.answer = true;
-  e.advance(200);
-  e.model.move(A, [0.2, 1.4, -1], [0, 0, 0, 1]);
+  e.advance(1000);
   assert.equal(e.keeper.stats().sent, 1);
+  assert.equal(e.keeper.stats().waiting, 0);
 });
 
 test('windows come back as they were', () => {

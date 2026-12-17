@@ -456,7 +456,7 @@ function makeRun(start, { sdk, claudePath, env, timer }) {
     openTools.clear();
     if (t.dropAfter) dropQuery(); // the program refused a model: the next text opens a query that has it
     call('usage', usage);
-    call('turnEnd', end);
+    call('turnEnd', t.outside ? { ...end, outside: true } : end);
     if (t.resolveStop) t.resolveStop();
     pump();
   }
@@ -477,11 +477,36 @@ function makeRun(start, { sdk, claudePath, env, timer }) {
     return endTurn(t, step.usage, { ok: false, stopped: false });
   }
 
+  const newTurn = (outside) => ({ deltas: [], error: null, rateLimit: null, stopping: false, silence: null, compacting: false, dropAfter: false, stopPromise: null, resolveStop: null, cancelStop: null, outside });
+
+  // The words of a message that someone else sent to this session (another Claude session): kept until its turn starts.
+  let outsideText = '';
+  const textOf = (message) => {
+    const c = message.message?.content;
+    if (typeof c === 'string') return c;
+    return (Array.isArray(c) ? c : []).filter((b) => b?.type === 'text' && typeof b.text === 'string').map((b) => b.text).join('\n');
+  };
+
   function handle(message) {
     if (message.type === 'system' && message.subtype === 'init') {
       if (typeof message.session_id === 'string') sessionId = message.session_id;
       giveSession();
       return;
+    }
+    if (turn === null && !closed && !ended) {
+      // Nothing was sent from the room, yet the program speaks: a message from outside started a turn. Show it like any other.
+      if (message.type === 'user' && !message.isReplay) {
+        const text = textOf(message).trim();
+        if (text !== '') outsideText = text;
+        return;
+      }
+      if (['stream_event', 'assistant'].includes(message.type) && message.parent_tool_use_id === null) {
+        const t = newTurn(true);
+        turn = t;
+        on.outsideStart?.(outsideText);
+        outsideText = '';
+        arm(t);
+      }
     }
     const t = turn;
     if (t === null) return;
@@ -603,7 +628,7 @@ function makeRun(start, { sdk, claudePath, env, timer }) {
   function pump() {
     if (closed || ended || turn !== null || queue.length === 0) return;
     const content = queue.shift();
-    turn = { deltas: [], error: null, rateLimit: null, stopping: false, silence: null, compacting: false, dropAfter: false, stopPromise: null, resolveStop: null, cancelStop: null };
+    turn = newTurn(false);
     if (q === null) open();
     q.input.push(content);
     arm(turn);

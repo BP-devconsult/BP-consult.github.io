@@ -49,7 +49,7 @@ export function createSwitcher({ ask, flush, homeRoomId, currentRoomId, notice, 
     /** What the bridge says the person said: only the three names of rooms count. */
     command(message) {
       if (message.name === 'rooms') {
-        if (openRoomsList() === null) notice('The room list did not open', 'Close a window, or wait until the room is connected, then try again.');
+        if (openRoomsList({ chooseNew: true }) === null) notice('The room list did not open', 'Close a window, or wait until the room is connected, then try again.');
       } else if (message.name === 'home') {
         home();
       } else if (message.name === 'room_open' && message.args && typeof message.args.roomId === 'string') {

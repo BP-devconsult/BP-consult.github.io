@@ -38,11 +38,11 @@ test('New room and the rows, from the top', () => {
   const out = roomsLayout(ROOMS_SIZE, VIEW, 0);
   const create = out.buttons[0];
   assert.equal(create.action, 'create');
-  assert.equal(create.label, 'New room');
+  assert.equal(create.label, 'New Room');
   nearAll(create.center, [-0.32, 0.3475, 0.005], 'create');
   const names = out.texts.filter((t) => t.tone === 'name');
   assert.equal(names.length, 5);
-  assert.equal(names[0].text, 'Home (home) (you are here)');
+  assert.equal(names[0].text, 'Home (you are here)');
   near(names[0].y, 0.28, 'name y');
   near(out.texts.find((t) => t.tone === 'line').y, 0.25, 'line y');
   const row0 = out.buttons.filter((b) => b.roomId === 'rm_home000000');
@@ -113,13 +113,20 @@ const noOverlap = (out) => {
   for (const b of out.buttons) assert.ok(Math.abs(b.center[0]) + b.size[0] / 2 <= 0.45 + 1e-9 && Math.abs(b.center[1]) + b.size[1] / 2 <= 0.4 + 1e-9, b.action);
 };
 
-test('the header has both ways to a new room', () => {
+test('the header has one New Room button, and its pop-up has the two ways, Cancel and a grey summary when no agent can write it', () => {
   const out = roomsLayout(ROOMS_SIZE, VIEW, 0);
-  assert.deepEqual(out.buttons.slice(0, 2).map((b) => b.action), ['create', 'carry']);
-  assert.equal(out.buttons[1].label, 'New room from here');
-  nearAll(out.buttons[1].size, [0.3, 0.045], 'carry size');
-  nearAll(out.buttons[1].center, [-0.06, 0.3475, 0.005], 'carry');
+  assert.deepEqual(out.buttons.slice(0, 2).map((b) => b.action), ['create', 'rename']);
+  assert.equal(out.buttons[0].label, 'New Room');
   noOverlap(out);
+  const pop = roomsLayout(ROOMS_SIZE, { ...VIEW, choosing: { summaryOk: false } }, 0);
+  assert.deepEqual(pop.buttons.map((b) => [b.action, b.label]).slice(0, 3), [['empty', 'A New Empty Room'], ['summary', "This Room's Summary"], ['cancelChoose', 'Cancel']]);
+  assert.equal(pop.buttons[1].disabled, true);
+  assert.ok(pop.texts.some((t) => t.text === 'Start with:'));
+  assert.ok(pop.texts.some((t) => /no agent/.test(t.text)));
+  const ok = roomsLayout(ROOMS_SIZE, { ...VIEW, choosing: { summaryOk: true } }, 0);
+  assert.equal(ok.buttons[1].disabled, false);
+  for (const b of pop.buttons) assert.ok(b.size[0] >= 0.3, b.label + ' is wide enough for its words');
+  noOverlap(pop);
 });
 
 test('while the agent writes: the name, the words and Cancel', () => {

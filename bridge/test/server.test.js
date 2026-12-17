@@ -33,13 +33,14 @@ async function bridge(t, config = {}, { dir = fs.mkdtempSync(path.join(os.tmpdir
   const file = path.join(dir, 'config.json');
   const dataDir = config.dataDir ?? path.join(dir, 'data');
   fs.writeFileSync(file, JSON.stringify({ port: 0, ...config, dataDir }));
-  const child = spawn(process.execPath, [path.join(here, '..', 'server.js')], { env: { ...process.env, BRIDGE_CONFIG: file }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [path.join(here, '..', 'server.js')], { env: { ...process.env, BRIDGE_CONFIG: file, BRIDGE_STOP_ON_STDIN: '1' }, stdio: ['pipe', 'pipe', 'pipe'] });
   let out = '';
   child.stdout.on('data', (d) => { out += d; });
   child.stderr.on('data', (d) => { out += d; });
   const gone = new Promise((done) => child.once('close', done));
-  const stop = async () => { child.kill(); return gone; };
-  const kill = async (signal) => { child.kill(signal); return gone; };
+  // Windows cannot send a stop signal to a child: the word "stop" on its standard input does the same.
+  const stop = async () => { if (process.platform === 'win32' && child.exitCode === null) child.stdin.write('stop\n'); else child.kill(); return gone; };
+  const kill = async (signal) => { if (process.platform === 'win32' && signal !== 'SIGKILL' && child.exitCode === null) child.stdin.write('stop\n'); else child.kill(signal); return gone; };
   t.after(async () => { await stop(); if (!keep) fs.rmSync(dir, { recursive: true, force: true }); });
   assert.ok(await until(() => /Pairing code: [A-Z0-9]{8}/.test(out)), 'the bridge started: ' + out);
   const port = Number((out.match(/Claude room bridge on http:\/\/127\.0\.0\.1:(\d+)/) || [])[1]);

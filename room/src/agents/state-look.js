@@ -1,5 +1,5 @@
 // How an agent's state reads at a glance: a ring color, a motion and an icon for each of the six states, the sound of a chime,
-// the red "No prompts" label, and a watch that says when an agent has just come to need you, finished or gone into trouble.
+// the red "Automatic" label, and a watch that says when an agent has just come to need you, finished or gone into trouble.
 // No import here, so plain Node can test this file.
 
 /** The six states of an agent, in the order the room shows them. */
@@ -96,12 +96,12 @@ export const CHIMES = Object.freeze({
 });
 
 /**
- * The red label a session wears when its permission level is 'none' (no prompts). Every other level wears no label.
+ * The red label a session wears when its permission level is 'none' (automatic). Every other level wears no label.
  * @param {unknown} permission the permission level
  * @returns {{ text: string, color: string } | null}
  */
 export function labelOf(permission) {
-  return permission === 'none' ? { text: 'No prompts', color: '#e5484d' } : null;
+  return permission === 'none' ? { text: 'Automatic', color: '#e5484d' } : null;
 }
 
 /**

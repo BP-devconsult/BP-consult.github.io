@@ -1,6 +1,6 @@
 // The tools row of an agent's chat window: Stop, Start fresh, the model, the permission level and Folders. This file says what each button
 // reads and what a press sends. It has no timer: only a press, or `disarm`, ever changes what it holds. The clock is read only to tell
-// whether the press that confirms "No prompts" came late enough after the arming. No import here.
+// whether the press that confirms "Automatic" came late enough after the arming. No import here.
 
 /** The three models the room offers, by their ids. */
 export const MODELS = Object.freeze([
@@ -18,10 +18,10 @@ export const TOOL_WORDS = Object.freeze({
   fresh: 'Start fresh',
   model: (name) => 'Model: ' + name,
   otherModel: 'Other',
-  levels: Object.freeze({ ask: 'Ask first', edits: 'Edits OK', none: 'No prompts' }),
+  levels: Object.freeze({ ask: 'Ask first', edits: 'Edits OK', none: 'Automatic' }),
   confirmNone: 'Press again',
-  armTitle: 'No prompts?',
-  armBody: (name) => 'Press the red button again to let ' + name + ' work without asking you first. Press anything else to keep it as it is.',
+  armTitle: 'Automatic?',
+  armBody: (name) => 'Automatic: ' + name + ' never asks you first. Press the red button again to switch it on. Press anything else to keep it as it is.',
   folders: 'Folders',
   noChatTitle: 'Nothing to stop',
   noChatBody: 'This agent has no chat in this room yet.',

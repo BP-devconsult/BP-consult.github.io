@@ -23,7 +23,7 @@ test('the texts are folded as the chat folds them', () => {
 });
 
 test('the box stands right above the message line', () => {
-  assert.deepEqual(troubleLayout(L, 'x'.repeat(10), measure), { top: 547 - 88, height: 88, lines: [{ text: 'xxxxxxxxxx', y: 479 }] });
+  assert.deepEqual(troubleLayout(L, 'x'.repeat(10), measure), { top: 563 - 88, height: 88, lines: [{ text: 'xxxxxxxxxx', y: 495 }] });
   assert.equal(troubleLayout(L, '', measure), null);
 });
 

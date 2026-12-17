@@ -1,7 +1,7 @@
 // Where the room list draws its rows and buttons, in meters from the middle of the window's body, +y up.
 // No SDK import here, so plain Node can test this file. It may allocate: it runs only when the view changes.
 import { fitTitle } from './frame.js';
-import { CARRY_WORDS, LABELS as LIST_LABELS } from './rooms-list.js';
+import { CARRY_WORDS, CHOOSE_WORDS, LABELS as LIST_LABELS } from './rooms-list.js';
 
 /** The window's size when it opens. */
 export const ROOMS_SIZE = Object.freeze([0.9, 0.8]);
@@ -20,6 +20,7 @@ export const CHAR_RATIO = 0.56;
 
 const LABELS = Object.freeze({ ...LIST_LABELS, up: 'Up', down: 'Down' });
 const CARRY_W_M = 0.3;
+const CHOOSE_W_M = 0.36;
 const MOST_CARRY_LINES = 8;
 const BUTTON_Z = 0.005;
 const TEXT_Z = 0.002;
@@ -93,7 +94,16 @@ export function roomsLayout(size, view, first) {
     for (const t of texts) t.z = TEXT_Z;
     return { first: at, texts, buttons };
   }
-  if (view.confirm) {
+  if (view.choosing) {
+    text(CHOOSE_WORDS.title, top - HEAD_M - 0.02, NAME_TEXT_M, 'name');
+    const wide = Math.min(CHOOSE_W_M, w - 2 * PAD_M);
+    const at = (k) => top - HEAD_M - 0.09 - k * (BUTTON_H_M + BUTTON_GAP_M);
+    button('empty', null, left + wide / 2, at(0), wide);
+    // The summary button is drawn grey when no agent of the room can write it, with the reason under the buttons.
+    buttons.push({ action: 'summary', roomId: null, label: LABELS.summary, center: [left + wide / 2, at(1), BUTTON_Z], size: [wide, BUTTON_H_M], disabled: !view.choosing.summaryOk });
+    button('cancelChoose', null, left + wide / 2, at(2), wide);
+    if (!view.choosing.summaryOk) wrap(CHOOSE_WORDS.noAgent, lineChars(w - 2 * PAD_M, LINE_TEXT_M)).forEach((line, i) => text(line, at(3) - 0.03 - i * LINE_TEXT_M * 1.4, LINE_TEXT_M, 'line'));
+  } else if (view.confirm) {
     const c = view.confirm;
     text(c.title, top - HEAD_M - 0.02, NAME_TEXT_M, 'name');
     const lines = wrap(c.body, lineChars(w - 2 * PAD_M, LINE_TEXT_M));
@@ -101,12 +111,11 @@ export function roomsLayout(size, view, first) {
     rowButtons(['confirm', 'keep'], c.roomId, top - HEAD_M - 0.06 - lines.length * LINE_TEXT_M * 1.4);
   } else {
     button('create', null, left + NEW_W_M / 2, top - BUTTON_H_M / 2, NEW_W_M);
-    button('carry', null, left + NEW_W_M + BUTTON_GAP_M + CARRY_W_M / 2, top - BUTTON_H_M / 2, CARRY_W_M);
     if (rows.length === 0 && view.busy) text('Loading the rooms.', top - HEAD_M - 0.02, LINE_TEXT_M, 'line');
     for (let i = 0; i < n && at + i < rows.length; i++) {
       const row = rows[at + i];
       const rowTop = top - HEAD_M - i * ROW_M;
-      text(fitTitle(row.name + (row.home ? ' (home)' : '') + (row.current ? ' (you are here)' : ''), nameChars), rowTop - 0.02, NAME_TEXT_M, 'name');
+      text(fitTitle(row.name + (row.home && !/^home$/i.test(row.name) ? ' (home)' : '') + (row.current ? ' (you are here)' : ''), nameChars), rowTop - 0.02, NAME_TEXT_M, 'name');
       text(row.line, rowTop - 0.05, LINE_TEXT_M, 'line');
       rowButtons(row.actions, row.id, rowTop);
     }
@@ -119,7 +128,7 @@ export function roomsLayout(size, view, first) {
     const room = Math.max(1, lineChars(w - 2 * PAD_M - 2 * (BUTTON_W_M + BUTTON_GAP_M), LINE_TEXT_M));
     texts.push({ text: fitTitle(view.problem, room), x: left, y, size: LINE_TEXT_M, tone: 'problem' });
   }
-  if (!view.confirm) {
+  if (!view.confirm && !view.choosing) {
     if (at > 0) button('up', null, upX, y, BUTTON_W_M);
     if (at + n < rows.length) button('down', null, downX, y, BUTTON_W_M);
   }

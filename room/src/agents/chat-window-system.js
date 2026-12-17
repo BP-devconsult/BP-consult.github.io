@@ -7,7 +7,7 @@ import { agentLook } from '../orb-look.js';
 import { CARD_LOOK, cardLayout, cardRegions, pressOf } from './card-view.js';
 import { pressCounts } from './card-press.js';
 import { cardMarks, rosterMarks } from './window-marks.js';
-import { chatLayout, regionAt, scrollStep } from './chat-windows.js';
+import { NAME_FONT, chatLayout, regionAt, scrollStep } from './chat-windows.js';
 import { TROUBLE_LOOK, troubleLayout, troubleText } from './trouble.js';
 import { SMALL_ICON_M, SMALL_ORB_M, smallOrbPlace, smallOrbState } from './small-orb.js';
 
@@ -21,6 +21,8 @@ const TOOL_GROUND = '#3a3f4b';
 const TOOL_WARN = '#e5484d';
 const ARROW_GROUND = '#3a3f4b';
 const MAX_ENTRIES = 400;
+/** The text-size button goes round these (1 = the usual letters). */
+const TEXT_SIZES = [1, 1.25, 1.5, 0.8];
 
 // The five small icons of the state looks, drawn once in white on 64 by 64 canvases (the same drawings as the big orb's).
 const ICONS = {
@@ -147,11 +149,12 @@ export class ChatWindowSystem extends createSystem({}) {
   /** The hook of the chat windows: the log of a window, wrapped to what its canvas can hold. */
   makeLog(id) {
     const rec = this.made?.id === id ? this.made : this.records.get(id);
-    const { ctx, layout } = rec;
+    const { layout } = rec;
+    const ctx = rec.ctx;
     const log = createChatLog({
       max: MAX_ENTRIES,
       wrap: layout.textW,
-      measure: (line) => { ctx.font = `${layout.fontPx}px sans-serif`; return ctx.measureText(line).width; },
+      measure: (line) => { ctx.font = `${rec.layout.fontPx}px sans-serif`; return ctx.measureText(line).width; },
     });
     log.onChange(() => { rec.dirty = true; });
     rec.log = log;
@@ -179,7 +182,7 @@ export class ChatWindowSystem extends createSystem({}) {
     mesh.name = 'chat-window';
     const rec = {
       id, layout, canvas, ctx: canvas.getContext('2d'), texture, mesh, entity: null, log: null, width: placement.size[0], height: placement.size[1],
-      dirty: true, draws: 0, pointers: new Map(), touchable: true, stops: [], card: null, trouble: null, toolRow: [], hit: layout,
+      textSize: 1, dirty: true, draws: 0, pointers: new Map(), touchable: true, stops: [], card: null, trouble: null, toolRow: [], hit: layout,
       measure: null, shownRows: layout.rows,
       downs: new Map(),  // pointer id -> { region, cardId }: what was under it at pointerdown
       cardSince: null,   // { requestId, since }: the card shown now and when it was first drawn (performance.now() ms)
@@ -203,6 +206,7 @@ export class ChatWindowSystem extends createSystem({}) {
       this.chats.pick(id);
       const region = rec.pointers.get(event.pointerId);
       if (!this.counts(rec, event.pointerId, region)) return;
+      if (region === 'tool:text') { this.setTextSize(id, TEXT_SIZES[(TEXT_SIZES.indexOf(rec.textSize) + 1) % TEXT_SIZES.length] ?? 1); return; }
       if (typeof region === 'string' && region.startsWith('tool:')) { this.tools.press(rec.agentId, region.slice(5)); return; }
       if (region === 'scroll:up' || region === 'scroll:down') { this.chats.scroll(id, (region === 'scroll:up' ? -1 : 1) * scrollStep(rec.shownRows)); return; }
       const press = pressOf(region);
@@ -316,14 +320,44 @@ export class ChatWindowSystem extends createSystem({}) {
     };
   }
 
-  /** The window was resized: the plane scales with it; the shape is kept, so the canvas stays as it is. */
+  /** The window was resized: the plane scales with it and the canvas gets more (or fewer) pixels, so the letters keep their size and the lines reflow. */
   resized(id) {
     const rec = this.records.get(id);
     const placement = this.windows.get(id);
     if (!rec || !placement) return;
     const k = placement.size[0] / rec.width;
     rec.mesh.scale.set(k, k, 1);
+    const layout = chatLayout(placement.size, rec.textSize);
+    if (layout.w !== rec.layout.w || layout.h !== rec.layout.h) this.relayout(rec, layout);
     this.placeOrb(rec, placement.size);
+  }
+
+  /** The canvas gets a new shape: a new texture of it, the lines wrapped anew, the rows counted anew. */
+  relayout(rec, layout) {
+    rec.layout = layout;
+    rec.canvas.width = layout.w;
+    rec.canvas.height = layout.h;
+    const texture = new CanvasTexture(rec.canvas);
+    texture.colorSpace = SRGBColorSpace;
+    rec.mesh.material.map = texture;
+    rec.mesh.material.needsUpdate = true;
+    rec.texture.dispose();
+    rec.texture = texture;
+    rec.hit = layout;
+    rec.shownRows = layout.rows;
+    if (rec.log) rec.log.rewrap(layout.textW);
+    this.chats.resized(rec.id, layout.rows);
+    rec.dirty = true;
+  }
+
+  /** The text-size control: 1 = usual letters. Held between 0.7 and 1.6. */
+  setTextSize(id, size) {
+    const rec = this.records.get(id);
+    const placement = this.windows.get(id);
+    if (!rec || !placement || !Number.isFinite(size)) return;
+    rec.textSize = Math.min(1.6, Math.max(0.7, size));
+    this.relayout(rec, chatLayout(placement.size, rec.textSize));
+    rec.log?.rewrap(rec.layout.textW);
   }
 
   /** The window is gone: its chat closes and everything of its plane is let go. */
@@ -424,14 +458,15 @@ export class ChatWindowSystem extends createSystem({}) {
     for (let j = 0; j < lines.length; j++) {
       const line = lines[lines.length - 1 - j];
       const middle = bottom + shift * layout.rowPx - j * layout.rowPx - layout.rowPx / 2;
+      const top = middle - layout.rowPx / 2;
       if (!line.cont) {
-        ctx.font = `bold ${layout.fontPx}px sans-serif`;
+        ctx.font = `bold ${Math.round(NAME_FONT * layout.rowPx / 46)}px sans-serif`;
         ctx.fillStyle = AUTHOR_INK[line.author] || AGENT_INK;
-        ctx.fillText(line.author, layout.pad, middle, layout.authorW - layout.pad);
+        ctx.fillText(line.author, layout.pad, top + NAME_FONT * layout.rowPx / 92, layout.authorW);
       }
       ctx.font = `${layout.fontPx}px sans-serif`;
       ctx.fillStyle = INK;
-      ctx.fillText(line.text, layout.textX, middle, layout.textW);
+      ctx.fillText(line.text, layout.textX, top + layout.rowPx - layout.fontPx / 2 - layout.rowPx / 23, layout.textW);
     }
     ctx.restore();
     this.drawArrows(rec, arrows);
@@ -469,7 +504,7 @@ export class ChatWindowSystem extends createSystem({}) {
   /** Where the five tool buttons stand: left to right from the row's left end; squeezed, with smaller text, when they do not fit. */
   toolRow(rec) {
     const { tools: row } = rec.layout;
-    const buttons = this.tools.buttons(rec.agentId);
+    const buttons = [...this.tools.buttons(rec.agentId), { tool: 'text', text: 'Text size', warn: false }];
     const widths = buttons.map((b) => rec.measure(b.text, true) + 48);
     const total = widths.reduce((sum, w) => sum + w, 0) + 16 * (buttons.length - 1);
     const squeeze = total > row.w;

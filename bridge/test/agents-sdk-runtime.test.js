@@ -59,7 +59,7 @@ test('the SDK folder has its own package, and the SDK is loaded only when an age
     description: 'The Claude Agent SDK for the bridge. Install on the PC with: npm install --omit=optional --ignore-scripts',
     dependencies: { '@anthropic-ai/claude-agent-sdk': '0.3.347', zod: '^4.0.0' },
   });
-  const load = fs.readFileSync(path.join(dir, 'sdk', 'load.js'), 'utf8');
+  const load = fs.readFileSync(path.join(dir, 'sdk', 'load.js'), 'utf8').replace(/\r\n/g, '\n'); // a Windows checkout may hold CRLF
   assert.ok(load.includes("export * from '@anthropic-ai/claude-agent-sdk';\n"));
   assert.ok(load.includes("export { z } from 'zod';\n"));
   const bridge = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'package.json'), 'utf8'));
@@ -960,4 +960,24 @@ test('a retry while compacting can still end as offline', async () => {
   await stopped;
   assert.deepEqual(ends(b.list).map(([, v]) => v), [{ ok: false, stopped: true }]);
   assert.deepEqual(names(b.list, 'trouble'), []);
+});
+
+test('a turn that someone else started shows its words and its end, and never counts as a text of the room', async () => {
+  const m = setup();
+  const ev = events({ outsideStart: undefined });
+  const seen = [];
+  ev.on.outsideStart = (text) => { seen.push(text); };
+  const run = await m.runtime.start(optionsFor(ev.on));
+  run.send('hello');
+  await until(m.advance, () => ends(ev.list).length === 1);
+  const q = m.sdk.queries[0];
+  q.push({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: 'Please read the log.' } });
+  q.push({ type: 'stream_event', parent_tool_use_id: null, event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Reading it now.' } } });
+  q.push({ type: 'assistant', parent_tool_use_id: null, message: { role: 'assistant', content: [{ type: 'text', text: 'Reading it now.' }] } });
+  q.push({ type: 'result', subtype: 'success', is_error: false, result: 'Reading it now.', session_id: 's1', total_cost_usd: 0, num_turns: 1, usage: { input_tokens: 1, output_tokens: 1 } });
+  await until(m.advance, () => ends(ev.list).length === 2);
+  assert.deepEqual(seen, ['Please read the log.']);
+  assert.deepEqual(names(ev.list, 'message').at(-1), 'Reading it now.');
+  assert.deepEqual(ends(ev.list)[1][1], { ok: true, stopped: false, outside: true });
+  await run.close();
 });

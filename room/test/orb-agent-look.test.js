@@ -21,10 +21,10 @@ test('each state gives its ring, motion and icon, and the talk look stays apart'
   assert.deepEqual(orbLook('listening', 0, 0, {}), before);
 });
 
-test('No prompts wears the red label', () => {
+test('Automatic wears the red label', () => {
   const out = fresh();
   agentLook('idle', 'none', 0, out);
-  assert.equal(out.label, 'No prompts');
+  assert.equal(out.label, 'Automatic');
   assert.equal(out.labelColor, '#e5484d');
   for (const level of ['ask', 'edits']) {
     agentLook('idle', level, 0, out);

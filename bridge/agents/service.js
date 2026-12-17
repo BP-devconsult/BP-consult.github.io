@@ -58,7 +58,23 @@ export function createAgentsService({
   const roomOfSession = (sessionId) => sessions.get(sessionId)?.roomId ?? null;
   const inRoom = (conn, sessionId) => typeof sessionId === 'string' && sessions.get(sessionId)?.roomId === conn.roomId && conn.roomId !== null;
   // The chat a connection is with counts only while its session is in the room the connection has open.
-  const current = (conn) => (inRoom(conn, conn.sessionId) ? conn.sessionId : null);
+  // The chat a device spoke with last (kept while the bridge runs, across reconnects): after a reconnect the first words go there.
+  const lastByDevice = new Map();
+  const remember = (conn, sessionId) => { conn.sessionId = sessionId; if (conn.device?.id && sessionId) lastByDevice.set(conn.device.id, sessionId); };
+  const current = (conn) => {
+    if (inRoom(conn, conn.sessionId)) return conn.sessionId;
+    const last = lastByDevice.get(conn.device?.id);
+    if (inRoom(conn, last)) { conn.sessionId = last; return last; }
+    // Only one agent in the room: the words can only mean that one.
+    if (conn.roomId !== null && conn.roomId !== undefined) {
+      const { agents: list } = agents.view(conn.roomId);
+      if (list.length === 1) {
+        const only = agents.sessionOf(list[0].id, conn.roomId);
+        if (only) { conn.sessionId = only.id; return only.id; }
+      }
+    }
+    return null;
+  };
   const note = (conn, n) => out.toConn(conn, { type: 'show_text', ...n });
   const withSession = (roomId, sessionId) => out.inRoom(roomId).filter((c) => c.sessionId === sessionId);
 
@@ -129,7 +145,7 @@ export function createAgentsService({
       return;
     }
     if (!inRoom(conn, target)) { note(conn, NOTES.notInRoom); return; }
-    conn.sessionId = target;
+    remember(conn, target);
     agents.seen(target);
     const sent = await agents.send({ sessionId: target, text });
     if (!sent.ok) note(conn, NOTES.notSent(sent.reason));
@@ -161,14 +177,14 @@ export function createAgentsService({
     const agentId = await agentOfPlacement(conn.roomId, placementId);
     const session = agentId === null || agentId === undefined ? null : agents.sessionOf(agentId, conn.roomId);
     if (session === null) return;
-    conn.sessionId = session.id;
+    remember(conn, session.id);
     agents.seen(session.id);
   }
 
   const handlers = {
     async setup_get(conn, { rid }) {
-      const account = await info.account().catch(() => UNKNOWN_ACCOUNT);
-      const models = await info.models().catch(() => []);
+      // Asked together, so that both wait for the same probe: a probe that runs out of time costs one wait, not two (Ruling 99).
+      const [account, models] = await Promise.all([info.account().catch(() => UNKNOWN_ACCOUNT), info.models().catch(() => [])]);
       out.toConn(conn, { type: 'ok', rid, result: { folders: folderRule.list(), account, models } });
     },
     chat: (conn, message) => chat(conn, message.text, message.sessionId),
